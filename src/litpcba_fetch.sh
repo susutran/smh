@@ -2,52 +2,118 @@
 #
 # Download and extract LIT-PCBA.
 #
-#   bash src/litpcba_fetch.sh                 # into data/litpcba/raw
+#   bash src/litpcba_fetch.sh                      # full set, into data/litpcba/raw
+#   SMH_LITPCBA_VARIANT=ave_unbiased bash src/litpcba_fetch.sh
+#   SMH_LITPCBA_URL=<url> bash src/litpcba_fetch.sh
 #   bash src/litpcba_fetch.sh /path/to/dest
 #
 # Run this on a LOGIN node: compute nodes on Campus Cluster have no outbound
-# network. It is a single ~GB-scale archive for all 15 targets; there are no
-# per-target downloads on the LIT-PCBA site.
+# network. It is one archive for all 15 targets; there are no per-target
+# downloads.
 #
-# The archive is third-party data. It is extracted into its own empty
-# directory, and the member list is checked for absolute paths and ".."
-# before anything is written.
+# Which variant: the DEFAULT is the full set. The AVE-unbiased set exists to
+# debias ML train/test splits, which this project does not do -- it is a
+# retrospective docking benchmark with no training -- and it throws away
+# actives. Use the full set unless you decide otherwise and say so in the
+# write-up.
+#
+# The old http://drugdesign.unistra.fr/LIT-PCBA/Files/LIT-PCBA.tgz is dead: it
+# answers with a ~270-byte redirect page, which curl -f does not treat as an
+# error because the status is 200. Hence the gzip-magic and minimum-size
+# checks below -- a 269-byte "archive" must fail here and not two steps later
+# as a confusing tar error.
+#
+# The archive is third-party data. It is extracted into its own directory, and
+# the member list is checked for absolute paths and ".." before anything is
+# written.
 
 set -euo pipefail
 
-URL="${SMH_LITPCBA_URL:-http://drugdesign.unistra.fr/LIT-PCBA/Files/LIT-PCBA.tgz}"
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 DEST="${1:-$REPO/data/litpcba/raw}"
-TGZ="$REPO/data/litpcba/LIT-PCBA.tgz"
+VARIANT="${SMH_LITPCBA_VARIANT:-full}"
+MIN_BYTES="${SMH_LITPCBA_MIN_BYTES:-10000000}"   # 10 MB; the real archive is far bigger
 
-mkdir -p "$(dirname "$TGZ")" "$DEST"
+case "$VARIANT" in
+    full)          NAME="LIT-PCBA_full.tar.gz" ;;
+    ave_unbiased)  NAME="LIT-PCBA_AVE_unbiased.tar.gz" ;;
+    *) echo "ERROR: SMH_LITPCBA_VARIANT must be 'full' or 'ave_unbiased'" >&2; exit 2 ;;
+esac
 
-if [[ -s "$TGZ" ]]; then
-    echo "archive already present: $TGZ ($(du -h "$TGZ" | cut -f1))"
+# Tried in order. The first is the location the lab's dataset page gives as of
+# 2026-12; the https form is tried too in case the host stops serving plain
+# http. Override entirely with SMH_LITPCBA_URL.
+if [[ -n "${SMH_LITPCBA_URL:-}" ]]; then
+    URLS=("$SMH_LITPCBA_URL")
+    NAME="$(basename "${SMH_LITPCBA_URL%%\?*}")"
 else
-    echo "downloading $URL"
-    # -C - resumes a partial download; the site is slow and times out.
-    curl -fL -C - -o "$TGZ" "$URL"
+    URLS=("http://drugdesign.unistra.fr/downloads/datasets/$NAME"
+          "https://drugdesign.unistra.fr/downloads/datasets/$NAME")
 fi
 
-echo "sha256: $(sha256sum "$TGZ" | cut -d' ' -f1)"
-echo "bytes:  $(stat -c %s "$TGZ")"
+ARCHIVE="$REPO/data/litpcba/$NAME"
+mkdir -p "$(dirname "$ARCHIVE")" "$DEST"
+
+is_gzip() {
+    [[ -s "$1" ]] && [[ "$(head -c2 "$1" | od -An -tx1 | tr -d ' \n')" == "1f8b" ]]
+}
+
+big_enough() {
+    [[ -f "$1" ]] && [[ "$(stat -c %s "$1")" -ge "$MIN_BYTES" ]]
+}
+
+if is_gzip "$ARCHIVE" && big_enough "$ARCHIVE"; then
+    echo "archive already present: $ARCHIVE ($(du -h "$ARCHIVE" | cut -f1))"
+else
+    if [[ -e "$ARCHIVE" ]]; then
+        # A previous attempt left something that is not a usable archive.
+        # Resuming onto it with -C - would append to junk, so move it aside.
+        mv -f "$ARCHIVE" "$ARCHIVE.bad.$(date +%s)"
+        echo "set aside a previous non-gzip or truncated download"
+    fi
+    ok=0
+    for url in "${URLS[@]}"; do
+        echo "downloading $url"
+        if curl -fL --retry 3 --retry-delay 5 --connect-timeout 30 \
+                -o "$ARCHIVE" "$url"; then
+            if is_gzip "$ARCHIVE" && big_enough "$ARCHIVE"; then
+                ok=1
+                break
+            fi
+            echo "  got $(stat -c %s "$ARCHIVE") bytes, and it is not a gzip" \
+                 "archive of at least $MIN_BYTES bytes:" >&2
+            head -c 300 "$ARCHIVE" >&2; echo >&2
+            mv -f "$ARCHIVE" "$ARCHIVE.bad.$(date +%s)"
+        fi
+        echo "  that URL did not work; trying the next" >&2
+    done
+    if [[ $ok -ne 1 ]]; then
+        echo "ERROR: could not download a usable $NAME." >&2
+        echo "Open https://lab.drugdesign.unistra.fr/datasets/lit-pcba/ for the" >&2
+        echo "current link, then re-run with SMH_LITPCBA_URL=<that url>." >&2
+        exit 1
+    fi
+fi
+
+echo "variant: $VARIANT"
+echo "sha256:  $(sha256sum "$ARCHIVE" | cut -d' ' -f1)"
+echo "bytes:   $(stat -c %s "$ARCHIVE")"
 
 echo "checking archive members for unsafe paths"
-if tar -tzf "$TGZ" | grep -E '^/|(^|/)\.\.(/|$)' | head; then
+if tar -tzf "$ARCHIVE" | grep -E '^/|(^|/)\.\.(/|$)' | head; then
     echo "ERROR: archive contains absolute or parent paths; not extracting" >&2
     exit 1
 fi
 
 echo "top-level entries:"
-tar -tzf "$TGZ" | awk -F/ '{print $1}' | sort -u | head -40
+tar -tzf "$ARCHIVE" | awk -F/ '{print $1}' | sort -u | head -40
 
 echo "extracting into $DEST"
-tar -xzf "$TGZ" -C "$DEST" --no-same-owner --no-same-permissions
+tar -xzf "$ARCHIVE" -C "$DEST" --no-same-owner --no-same-permissions
 
 echo
 echo "target directories found:"
-find "$DEST" -maxdepth 3 -name 'active*.smi' -printf '%h\n' | sort -u
+find "$DEST" -maxdepth 4 -name 'active*.smi' -printf '%h\n' | sort -u
 
 echo
 echo "done. Next: python3 src/litpcba.py inventory $DEST"
