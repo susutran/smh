@@ -91,7 +91,7 @@ metric is evaluated.
 | Feature | Rule |
 |---|---|
 | `pharm_features` | how many of the pharmacophore query's feature families (Donor / Acceptor / Aromatic / Hydrophobe / PosIonizable / NegIonizable) a ligand can present at all — a 2D necessary condition, not a 3D match; entered as a count |
-| `target_motif` | the target's literature recognition motif as SMARTS, declared in `features.TARGET_MOTIFS` before any data was downloaded. ESR1_ant: phenol + basic amine, phenol alone, basic amine alone, none. Entered as dummies with the largest bin as the reference level. **These SMARTS are my reading of the medicinal chemistry, not data-derived — review them before the run, then freeze them.** |
+| `target_motif` | the target's literature recognition motif as SMARTS, declared in `features.TARGET_MOTIFS` before any data was downloaded. ESR1_ant: phenol + basic amine, phenol alone, basic amine alone, none. Entered as dummies with the largest bin as the reference level. **Reviewed and confirmed by susu, 2026-12-06 — frozen.** |
 | `formal_charge` | motif-adjacent for ESR1 antagonists, where the basic side chain is part of the recognition element |
 
 and the bulk properties, which are a falsification check rather than a result:
@@ -243,6 +243,16 @@ method-development grounds and recorded with the run, not with the statistics.
 ESR1_ant only. No Boltz. (susu, 2026-12-06.)
 
 ## Decision log
+
+- 2026-12-06, susu: the four ESR1_ant motif groups are confirmed and frozen —
+  phenol + basic amine, phenol alone, basic amine alone, neither. The phenol
+  anchors the ligand between Glu353 and Arg394, as estradiol's 3-OH does; the
+  basic amine is the antagonist arm that blocks helix 12. The split separates
+  ligands by which half of that mechanism they carry, which is what makes the
+  groups predictive rather than descriptive. Known limitation, accepted: this
+  is a 2D substructure test, so it asks whether a group is present, not
+  whether it can reach the right place. Tightening it would mean guessing
+  geometry, which is the docking's job.
 
 - 2026-12-06, susu: BEDROC α = 100 is the headline metric; EF 1% is reported
   alongside with its ceiling shown, not as the headline; `cnn_vs` is dropped
