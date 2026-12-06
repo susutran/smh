@@ -23,7 +23,10 @@ decision rather than a memory of what was clicked in a web UI.
              molecule gets a free pass on that molecule's close relatives,
              and so does the docking receptor built on the same structure,
              so this feeds the template-analog exclusion in the coverage
-             metric for every method.
+             metric for every method. Stage 7 computes the exclusion
+             itself; this is the cross-check and the number to report. The
+             analog definition is imported from src/features.py, never
+             restated here.
 
                  src/pharm_query.py analogs \
                      --ligand data/litpcba/ESR1_ant/<template>_ligand.mol2 \
@@ -130,10 +133,19 @@ def parse_args():
                         "id/SMILES table")
     a.add_argument("--id-col", default=None)
     a.add_argument("--smiles-col", default=None)
-    a.add_argument("--threshold", type=float, default=0.6,
+    a.add_argument("--threshold", type=float, default=None,
                    help="Tanimoto at or above which an active counts as a "
-                        "template analog (default: 0.6, the same cut as the "
-                        "pre-registered Butina clustering at distance 0.4)")
+                        "template analog. Default: features.ANALOG_TC, the "
+                        "pre-registered headline cut.")
+    a.add_argument("--radius", type=int, default=None,
+                   help="Morgan radius. Default: features.ANALOG_RADIUS. "
+                        "Change it only to explore -- a different "
+                        "fingerprint gives different similarities for the "
+                        "same pair, so a threshold alone does not pin the "
+                        "definition.")
+    a.add_argument("--fp-size", type=int, default=None,
+                   help="Morgan bit vector size. Default: "
+                        "features.ANALOG_NBITS.")
     a.add_argument("-o", "--output", type=Path, default=None,
                    help="CSV of every active with its Tanimoto and flag")
 
@@ -430,6 +442,27 @@ def cmd_analogs(args):
     from rdkit.Chem import rdFingerprintGenerator
     RDLogger.DisableLog("rdApp.*")
 
+    # The analog definition is pre-registered, and it lives in features.py.
+    # Importing it rather than restating it is deliberate: this tool and
+    # stage 7 drifted apart once already (r=2/2048 at Tc 0.6 here against
+    # ECFP2-4096 at Tc 0.85 there), and two copies of a threshold is how
+    # that happens. If features.py is not importable, the run stops instead
+    # of quietly falling back to a number of my own.
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    try:
+        import features
+    except ImportError as e:
+        sys.exit(f"Error: cannot import src/features.py, which holds the "
+                 f"pre-registered analog definition: {e}")
+    radius = args.radius if args.radius is not None else features.ANALOG_RADIUS
+    nbits = args.fp_size if args.fp_size is not None else features.ANALOG_NBITS
+    threshold = (args.threshold if args.threshold is not None
+                 else features.ANALOG_TC)
+    sensitivity = getattr(features, "ANALOG_TC_SENSITIVITY", None)
+    prereg = (radius == features.ANALOG_RADIUS
+              and nbits == features.ANALOG_NBITS
+              and threshold == features.ANALOG_TC)
+
     if bool(args.ligand) == bool(args.template_smiles):
         sys.exit("Error: give exactly one of --ligand or --template-smiles")
 
@@ -463,10 +496,8 @@ def cmd_analogs(args):
     if not actives:
         sys.exit(f"Error: no rows in {args.actives}")
 
-    # Morgan r=2, 2048 bits: the same fingerprint PREREG.md fixes for
-    # scaffold clustering, so "analog" here and "same cluster" there mean
-    # the same thing.
-    gen = rdFingerprintGenerator.GetMorganGenerator(radius=2, fpSize=2048)
+    gen = rdFingerprintGenerator.GetMorganGenerator(radius=radius,
+                                                    fpSize=nbits)
     tfp = gen.GetFingerprint(tmpl)
 
     rows, unparsable = [], 0
@@ -482,7 +513,7 @@ def cmd_analogs(args):
         sys.exit("Error: no parsable actives")
 
     rows.sort(key=lambda r: -r[2])
-    flagged = [r for r in rows if r[2] >= args.threshold]
+    flagged = [r for r in rows if r[2] >= threshold]
     tans = [r[2] for r in rows]
     n = len(tans)
     median = (tans[n // 2] if n % 2 else 0.5 * (tans[n // 2 - 1]
@@ -492,17 +523,31 @@ def cmd_analogs(args):
     print(f"  SMILES: {tmpl_smiles}")
     print(f"actives:  {n} parsable"
           + (f" ({unparsable} unparsable, skipped)" if unparsable else ""))
-    print(f"fingerprint: Morgan r=2, 2048 bits (as PREREG.md fixes)")
+    kind = "ECFP2" if radius == 1 else f"ECFP{2 * radius}"
+    print(f"fingerprint: {kind} (Morgan radius {radius}), {nbits} bits"
+          + ("  [pre-registered]" if prereg
+             else "  [NOT the pre-registered definition]"))
     print()
     print(f"nearest-active Tanimoto: {rows[0][2]:.3f}  ({rows[0][0]})")
     print(f"median:                  {median:.3f}")
-    print(f"actives at Tanimoto >= {args.threshold}: {len(flagged)} "
+    print(f"actives at Tanimoto >= {threshold}: {len(flagged)} "
           f"({len(flagged) / n:.1%})")
+    if sensitivity is not None and sensitivity != threshold:
+        n_sens = sum(1 for r in rows if r[2] >= sensitivity)
+        print(f"actives at Tanimoto >= {sensitivity} (sensitivity line): "
+              f"{n_sens} ({n_sens / n:.1%})")
     print()
     print("top 10 nearest actives:")
     for sid, _, tan in rows[:10]:
-        mark = " <- analog" if tan >= args.threshold else ""
+        mark = " <- analog" if tan >= threshold else ""
         print(f"  {tan:.3f}  {sid}{mark}")
+    if not prereg:
+        print(f"\nWARNING: this is not the pre-registered analog definition "
+              f"(features.py fixes {features.ANALOG_RADIUS}/"
+              f"{features.ANALOG_NBITS} at Tc >= {features.ANALOG_TC}). "
+              "Stage 7 computes the exclusion itself from those constants, so "
+              "a hand-set fingerprint here is exploratory only and must not "
+              "be reported as the exclusion.")
 
     if rows[0][2] >= 0.95:
         print("\nWARNING: the nearest active is essentially the template "
@@ -510,7 +555,7 @@ def cmd_analogs(args):
               "coverage metric, not only the pharmacophore's -- the docking "
               "receptor was built around the same molecule.")
     elif not flagged:
-        print(f"\nNo active reaches {args.threshold}: the template is not a "
+        print(f"\nNo active reaches {threshold}: the template is not a "
               "member of the active series, so template-analog exclusion "
               "changes nothing here. Worth stating in the write-up, since it "
               "makes the pharmacophore result harder rather than easier.")
@@ -520,10 +565,12 @@ def cmd_analogs(args):
         with open(args.output, "w", newline="") as fh:
             w = csv.writer(fh)
             w.writerow(["ligand_id", "tanimoto_to_template", "is_analog",
-                        "template_id", "template_smiles", "smiles"])
+                        "template_id", "template_smiles", "fingerprint",
+                        "threshold", "smiles"])
+            fp_desc = f"morgan_r{radius}_{nbits}"
             for sid, smi, tan in rows:
-                w.writerow([sid, f"{tan:.4f}", int(tan >= args.threshold),
-                            tmpl_id, tmpl_smiles, smi])
+                w.writerow([sid, f"{tan:.4f}", int(tan >= threshold),
+                            tmpl_id, tmpl_smiles, fp_desc, threshold, smi])
         print(f"\nWrote {args.output}")
 
 

@@ -209,13 +209,26 @@ arm has exactly the same exposure, because its receptor was built around the
 same co-crystal ligand, so the exclusion belongs to every method's coverage
 metric and not only the pharmacophore's.
 
-`pharm_query.py analogs` produces what the evaluation needs: the template's
-identity and SMILES, its nearest-active Tanimoto, and a CSV of every active
-with `tanimoto_to_template` and an `is_analog` flag. Fingerprint is Morgan
-r=2, 2048 bits — the same one PREREG.md fixes for scaffold clustering — and
-the default analog cut is 0.6, which is the similarity equivalent of the
-pre-registered Butina distance of 0.4, so "analog" here and "same cluster"
-there mean the same thing.
+Stage 7 computes the exclusion itself, so one definition lives in one place.
+`pharm_query.py analogs` is the cross-check and the reporting number: the
+template's identity and SMILES, its nearest-active Tanimoto, and a CSV of
+every active with `tanimoto_to_template`, an `is_analog` flag, and the
+fingerprint and threshold used.
+
+It imports the analog definition from `src/features.py` rather than
+restating it — **ECFP2 (Morgan radius 1), 4096 bits, Tanimoto ≥ 0.85**, with
+0.6 reported as the declared sensitivity line. That import is the fix for a
+real mistake: this tool first shipped with its own copy of the numbers
+(r=2/2048 at Tc 0.6, matching a Murcko+Butina scheme PREREG.md had already
+dropped) and would have produced a different `is_analog` column from the one
+the metric uses. Two copies of a threshold is how that happens. `--radius`,
+`--fp-size` and `--threshold` still override, and then the output says in two
+places that it is not the pre-registered definition.
+
+Why 0.85 and not 0.6: arXiv 2507.21404 uses the two cuts for two different
+jobs — Tc ≥ 0.6 for analog *leakage between* train and validation splits,
+Tc ≥ 0.85 for analog *redundancy within* a set. This is intra-set
+redundancy, so 0.85 is the matching definition.
 
 **Expect the pharmacophore arm to lose, and say so in advance.** A query
 derived from one co-crystal ligand encodes one binding mode of one chemotype.
