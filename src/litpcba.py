@@ -44,8 +44,14 @@ SCHEMA = 1
 # We deliberately use the FULL sets, not _T/_V: this is a retrospective
 # docking benchmark with no training, so the authors' ML split is irrelevant
 # and using only _V would silently throw away most of the data.
-ACTIVE_FILE = "active.smi"
-INACTIVE_FILE = "inactive.smi"
+# Name variants seen or plausible across LIT-PCBA releases, lower-cased. The
+# archive's exact spelling is not something to hardcode on faith: the first
+# run failed with "no active.smi found" on a tree that clearly had the data,
+# and a hardcoded name gives no clue which part was wrong.
+ACTIVE_NAMES = ("active.smi", "actives.smi", "active_full.smi")
+INACTIVE_NAMES = ("inactive.smi", "inactives.smi", "inactive_full.smi")
+ACTIVE_FILE = ACTIVE_NAMES[0]
+INACTIVE_FILE = INACTIVE_NAMES[0]
 
 
 def sha256(path, chunk=1 << 20):
@@ -95,20 +101,55 @@ def canonicalizer(enabled):
     return key, True
 
 
+def pick(d, names):
+    """The first file in d whose lower-cased name is in names, else None."""
+    by_name = {p.name.lower(): p for p in d.iterdir() if p.is_file()}
+    for n in names:
+        if n in by_name:
+            return by_name[n]
+    return None
+
+
 def find_targets(root):
-    """Map target name -> directory, for every dir holding an active.smi."""
+    """Map target name -> directory, for every dir holding an actives file.
+
+    Searches at any depth, so a wrapper directory inside the archive (the
+    full set extracts into LIT-PCBA_full/) makes no difference.
+    """
     root = Path(root)
     out = {}
-    for path in sorted(root.rglob(ACTIVE_FILE)):
-        out[path.parent.name] = path.parent
+    for path in sorted(root.rglob("*.smi")):
+        if path.name.lower() in ACTIVE_NAMES:
+            out[path.parent.name] = path.parent
     return out
+
+
+def layout_report(root, limit=30):
+    """What IS under root, for an error message that can be acted on."""
+    root = Path(root)
+    if not root.exists():
+        return f"  {root} does not exist."
+    smis = sorted(root.rglob("*.smi"))
+    lines = []
+    if smis:
+        lines.append(f"  {len(smis)} .smi file(s) found; first {min(limit, len(smis))}:")
+        lines += [f"    {p.relative_to(root)}" for p in smis[:limit]]
+        lines.append("  None of their names matched: "
+                     + ", ".join(ACTIVE_NAMES))
+    else:
+        others = sorted(p for p in root.rglob("*") if p.is_file())[:limit]
+        lines.append("  no .smi files at all. First files found:")
+        lines += [f"    {p.relative_to(root)}" for p in others] or ["    (none)"]
+    return "\n".join(lines)
 
 
 def cmd_inventory(args):
     targets = find_targets(args.root)
     if not targets:
-        sys.exit(f"Error: no {ACTIVE_FILE} found under {args.root}. "
-                 "Did the archive extract?")
+        sys.exit(f"Error: no actives file found under {args.root}.\n"
+                 + layout_report(args.root)
+                 + "\nIf the real name is something else, say so and it can be "
+                   "added to ACTIVE_NAMES.")
 
     key, canon = canonicalizer(args.canonical)
     out_path = Path(args.output)
@@ -120,13 +161,14 @@ def cmd_inventory(args):
     rows = []
 
     for name, d in targets.items():
-        act, bad_a = read_smi(d / ACTIVE_FILE)
-        inact_path = d / INACTIVE_FILE
-        if inact_path.is_file():
+        act, bad_a = read_smi(pick(d, ACTIVE_NAMES))
+        inact_path = pick(d, INACTIVE_NAMES)
+        if inact_path is not None:
             inact, bad_i = read_smi(inact_path)
         else:
             inact, bad_i = [], []
-            print(f"warning: {name}: no {INACTIVE_FILE}", file=sys.stderr)
+            print(f"warning: {name}: no inactives file (looked for "
+                  f"{', '.join(INACTIVE_NAMES)})", file=sys.stderr)
 
         ka = {key(s) for _, s in act}
         ki = {key(s) for _, s in inact}
@@ -169,8 +211,12 @@ def cmd_prepare(args):
 
     for name in args.targets:
         d = targets[name]
-        act, _ = read_smi(d / ACTIVE_FILE)
-        inact, _ = read_smi(d / INACTIVE_FILE)
+        act_path, inact_path = pick(d, ACTIVE_NAMES), pick(d, INACTIVE_NAMES)
+        if inact_path is None:
+            sys.exit(f"Error: {name}: no inactives file in {d} (looked for "
+                     f"{', '.join(INACTIVE_NAMES)})")
+        act, _ = read_smi(act_path)
+        inact, _ = read_smi(inact_path)
 
         # Collapse exact duplicates within each class. Duplicate actives are
         # perfectly correlated, so they move every enrichment metric without
@@ -290,8 +336,7 @@ def cmd_prepare(args):
             "n_inactives_kept": len(picked),
             "subsampled": subsampled,
             "inputs_sha256": {
-                f: sha256(d / f) for f in (ACTIVE_FILE, INACTIVE_FILE)
-                if (d / f).is_file()
+                p.name: sha256(p) for p in (act_path, inact_path)
             },
             "outputs_sha256": {
                 f: sha256(tdir / f) for f in written if (tdir / f).is_file()
