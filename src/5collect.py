@@ -351,6 +351,31 @@ def main():
     args.output.parent.mkdir(parents=True, exist_ok=True)
     df.to_csv(args.output, index=False)
 
+    # Ligands that are in the label table but in no SDF. Always reported, and
+    # always written out: a screen that covered only part of the library
+    # otherwise produces a clean-looking scores.csv, and an active that never
+    # docked has to appear in the write-up as a stated exclusion rather than
+    # being absorbed into the denominator.
+    missing = df[df["n_poses"] == 0]
+    if len(missing):
+        miss_path = args.output.with_name(args.output.stem + ".no_pose.tsv")
+        miss_path.parent.mkdir(parents=True, exist_ok=True)
+        miss_path.write_text(
+            "ligand_id\tlabel\n" + "".join(
+                f"{r.ligand_id}\t{r.label}\n"
+                for r in missing.itertuples()))
+        n_act_missing = int((missing["label"] == 1).sum())
+        print(f"\nWARNING: {len(missing)} of {len(df)} labelled ligands have no "
+              f"pose in any input SDF ({n_act_missing} of them active). "
+              f"Ids written to {miss_path}. With --failed worst they stay in "
+              f"the denominator and rank last; list them as exclusions in the "
+              f"write-up.", file=sys.stderr)
+        if n_act_missing:
+            n_act_total = int((df["label"] == 1).sum())
+            print(f"         each undocked active is 1 of {n_act_total}, so it "
+                  f"also removes one scaffold cluster from every method's "
+                  f"reach.", file=sys.stderr)
+
     n_docked = int((df["n_poses"] > 0).sum())
     print(f"\nwrote {args.output}  ({len(df)} ligands)")
     print(f"  docked:     {n_docked}")
@@ -365,8 +390,11 @@ def main():
               f"e.g. {sorted(unlabeled)[:3]}. Id mismatch between the ligand "
               f"prep and the label files?", file=sys.stderr)
     if n_docked < 0.95 * len(df):
-        print("\nWARNING: >5% of ligands have no pose. Check the prep failures "
-              "before reading any enrichment number.", file=sys.stderr)
+        print(f"\nWARNING: only {n_docked} of {len(df)} ligands ({100 * n_docked / len(df):.1f}%) "
+              f"have a pose. This is the shape of a screen that covered part of "
+              f"the library, or of an SDF that was still being written when it "
+              f"was read. Do not read any enrichment number until it is "
+              f"explained.", file=sys.stderr)
     return 0
 
 
