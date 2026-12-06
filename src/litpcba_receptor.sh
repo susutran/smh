@@ -59,12 +59,30 @@ fi
 if [[ ${#PROT[@]} -gt 1 ]]; then
     echo "NOTE: ${#PROT[@]} protein structures in $DIR:" >&2
     printf '  %s\n' "${PROT[@]##*/}" >&2
-    echo "Using ${PROT[0]##*/}. Pick deliberately -- the template choice is a" >&2
-    echo "result, not a detail -- and cross-dock the others as a check." >&2
+    echo "Set SMH_TEMPLATE=<pdbid> to choose; the template choice is a result," >&2
+    echo "not a detail. Cross-dock the others as a check." >&2
 fi
 
-PROTEIN="${PROT[0]}"
-LIGAND="${LIG[0]}"
+# Which template, when a target ships several. Alphabetical order is a
+# terrible default to rely on: for ESR1_ant it happens to give 1xp1, which is
+# the right answer, and for MAPK1 it gives 1pme, which is a penta-mutant ERK2.
+# Pick deliberately with SMH_TEMPLATE=<pdbid>.
+if [[ -n "${SMH_TEMPLATE:-}" ]]; then
+    want="$(echo "$SMH_TEMPLATE" | tr '[:upper:]' '[:lower:]')"
+    PROTEIN="$DIR/${want}_protein.mol2"
+    LIGAND="$DIR/${want}_ligand.mol2"
+    for f in "$PROTEIN" "$LIGAND"; do
+        [[ -f "$f" ]] || {
+            echo "ERROR: SMH_TEMPLATE=$SMH_TEMPLATE but $f is not there." >&2
+            echo "Available:" >&2
+            printf '  %s\n' "${PROT[@]##*/}" >&2
+            exit 1
+        }
+    done
+else
+    PROTEIN="${PROT[0]}"
+    LIGAND="${LIG[0]}"
+fi
 PDBID="$(basename "$PROTEIN" _protein.mol2)"
 LOG="$DIR/receptor_prep.log"
 
