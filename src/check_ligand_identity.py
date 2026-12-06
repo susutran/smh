@@ -14,11 +14,21 @@ Exit codes, so a caller can gate on it:
   1  graphs differ, or the PDB id is absent from the table
   2  bad usage / unreadable input
 
-A graph mismatch is a hard failure. A stereo-only mismatch is a warning on
-purpose: obabel's mol2 -> sdf conversion can drop stereochemistry by itself,
-so failing on it would stop work over an artefact of our own pipeline. It is
-still worth seeing, because the same symptom is what a genuinely wrong
-stereoisomer in the source file would produce.
+Verdicts, in order:
+  PASS                      identical canonical SMILES.
+  PASS (protonation)        identical once formal charges are neutralized.
+                            LIT-PCBA's mol2 files are docking-ready, so a
+                            basic amine is protonated; that is the correct
+                            physiological form, not a different molecule, and
+                            failing on it would block the work over one
+                            hydrogen.
+  WARNING (stereo dropped)  same skeleton, and ours defines FEWER centres.
+                            Only reachable for a file without 3D coordinates.
+  FAIL (stereo differs)     same count, different assignments. For a 3D
+                            ligand this is real: stereochemistry is read off
+                            the coordinates, and converting a file does not
+                            move atoms.
+  FAIL                      different skeleton.
 
 Usage:
   python3 src/check_ligand_identity.py data/litpcba/prepared/ESR1_ant/ligand.sdf \
@@ -31,12 +41,36 @@ import sys
 from pathlib import Path
 
 
-def canonical(mol, stereo=True):
+def canonical(mol, stereo=True, neutral=False):
+    """Canonical SMILES, optionally stereo-blind and/or charge-neutralized."""
     from rdkit import Chem
     m = Chem.Mol(mol)
+    if neutral:
+        try:
+            from rdkit.Chem.MolStandardize import rdMolStandardize
+            m = rdMolStandardize.Uncharger().uncharge(rdMolStandardize.Normalize(m))
+        except Exception:
+            # Enough for the case that matters, a protonated amine: clear the
+            # formal charge and let RDKit recount implicit hydrogens.
+            for a in m.GetAtoms():
+                if a.GetFormalCharge():
+                    a.SetFormalCharge(0)
+                    a.SetNoImplicit(False)
+                    a.SetNumExplicitHs(0)
+            try:
+                Chem.SanitizeMol(m)
+            except Exception:
+                pass
     if not stereo:
         Chem.RemoveStereochemistry(m)
     return Chem.MolToSmiles(Chem.RemoveHs(m))
+
+
+def n_stereocentres(mol):
+    """Count assigned tetrahedral stereocentres."""
+    from rdkit import Chem
+    return sum(1 for _, tag in Chem.FindMolChiralCenters(
+        mol, includeUnassigned=False, useLegacyImplementation=False))
 
 
 def main():
@@ -105,13 +139,38 @@ def main():
         print("PASS: identical canonical SMILES, stereochemistry included.")
         return 0
 
-    if canonical(ours, stereo=False) == canonical(theirs, stereo=False):
-        print("WARNING: same molecular graph, DIFFERENT stereochemistry. "
-              "obabel's mol2 -> sdf conversion can drop stereo, so this may be "
-              "ours and not theirs -- but a wrong stereoisomer in the source "
-              "file looks exactly like this. Compare the mol2 directly before "
-              "trusting the pose.")
+    # A protonation difference is not a different molecule. LIT-PCBA's mol2
+    # files are docking-ready structures, so a basic amine is protonated --
+    # which is the chemically correct form at physiological pH, and arguably
+    # better than the audit's neutral depiction. Failing on it would have
+    # blocked the project on a difference of one hydrogen.
+    if canonical(ours, neutral=True) == canonical(theirs, neutral=True):
+        print("PASS (protonation differs): same skeleton and same "
+              "stereochemistry once formal charges are neutralized. The mol2 "
+              "is the physiological form; the audit table writes the neutral "
+              "one. Worth a line in the write-up where the charged group is "
+              "part of the binding motif.")
         return 0
+
+    if (canonical(ours, stereo=False, neutral=True)
+            == canonical(theirs, stereo=False, neutral=True)):
+        ours_n, theirs_n = n_stereocentres(ours), n_stereocentres(theirs)
+        if ours_n < theirs_n:
+            print(f"WARNING: same skeleton, but ours defines {ours_n} "
+                  f"stereocentre(s) against the audit's {theirs_n}. Fewer, not "
+                  "different, so this is most likely obabel's mol2 -> sdf "
+                  "conversion dropping stereochemistry rather than bad source "
+                  "data. The pose is still the right skeleton in the right "
+                  "pocket; take the query ligand from the PDB entry if "
+                  "stereochemistry matters downstream.")
+            return 0
+        print(f"FAIL: same skeleton, DIFFERENT stereochemistry "
+              f"({ours_n} centre(s) defined on both sides, assignments "
+              "disagree). For a 3D ligand this is real: stereochemistry is "
+              "read off the coordinates, and converting a file does not move "
+              "atoms. So the mol2 genuinely disagrees with the audit table. "
+              "Take the ligand from the PDB entry instead.")
+        return 1
 
     print("FAIL: different molecule. The .mol2 for this entry is not the ligand "
           "the audit lists, so a box built on it is a box on the wrong "
