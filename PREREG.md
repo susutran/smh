@@ -43,7 +43,15 @@ Fixed in advance:
 - **Per-ligand score**: the best pose's value for that score, taken
   independently per score. (So the Vina row and the CNNscore row may come
   from different poses of the same ligand. That is what a prospective screen
-  ranking by one score would do.)
+  ranking by one score would do.) This is not an optimisation to be collapsed
+  later: gnina orders poses by CNNscore, so pose 1 is routinely not the best
+  Vina pose.
+- **Vina's score is unbounded in both directions.** `minimizedAffinity` is a
+  Vina-style energy after local minimization, so a clashing pose scores
+  positive (+11 to +33 in the ESR1_ant redock). Lower is better; no part of
+  the evaluation assumes a negative-only range. Score orientation is a plain
+  negation, and the SD property names are confirmed from a real gnina v1.3.1
+  run rather than assumed.
 - **Ligands with no pose**: ranked last, not dropped. `--failed drop` is a
   sensitivity check only, and if the two disagree, both get reported.
 - **Ties**: every metric is tie-aware and reports the expectation over
