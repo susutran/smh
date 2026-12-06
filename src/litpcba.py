@@ -214,6 +214,20 @@ def cmd_prepare(args):
             for sid, _ in picked:
                 fh.write(f"{sid},0\n")
 
+        # Copy the structures LIT-PCBA ships for this target. The production
+        # docking template is the LIT-PCBA structure, not a PDB entry chosen
+        # separately, so it belongs beside the ligand sets it goes with.
+        copied = []
+        for src in sorted(d.glob("*.mol2")):
+            dst = tdir / src.name
+            if not dst.exists() or dst.stat().st_size != src.stat().st_size:
+                dst.write_bytes(src.read_bytes())
+            copied.append(src.name)
+        if not copied:
+            print(f"warning: {name}: no *.mol2 in {d}; receptor prep has no "
+                  "structure to work from", file=sys.stderr)
+
+        written = ["actives.smi", "inactives.smi", "screen.smi", "labels.csv"]
         manifest = {
             "schema": SCHEMA,
             "target": name,
@@ -235,10 +249,10 @@ def cmd_prepare(args):
                 if (d / f).is_file()
             },
             "outputs_sha256": {
-                p.name: sha256(p) for p in sorted(tdir.glob("*"))
-                if p.is_file() and p.name != "manifest.json"
+                f: sha256(tdir / f) for f in written if (tdir / f).is_file()
             },
-            "structure_files": sorted(p.name for p in d.glob("*.mol2")),
+            "structure_files": copied,
+            "structures_sha256": {f: sha256(tdir / f) for f in copied},
         }
         with open(tdir / "manifest.json", "w") as fh:
             json.dump(manifest, fh, indent=2)
@@ -248,10 +262,36 @@ def cmd_prepare(args):
               f"{f' (sampled from {len(inact)}, seed {args.seed})' if subsampled else ' (all)'}"
               f"{f', {dropped} dropped as active/inactive overlap' if dropped else ''}"
               f" -> {tdir}")
+        print(f"  structures copied: {', '.join(copied) if copied else 'NONE'}")
 
     print("\nPrepared files are tab-delimited with a header, so stage 1 reads "
           "them as:\n  sbatch sbatch/1ligand.sbatch <path>/screen.smi "
           "--id-col sid --smiles-col SMILES")
+
+
+def cmd_timingset(args):
+    """Deterministic random subset of a prepared screen.smi, for timing runs.
+
+    NOT `head`: screen.smi lists all actives first, so the first 100 rows are
+    all actives, and actives are systematically larger and more flexible than
+    the property-matched inactives. Timing on them overestimates s/ligand.
+    """
+    src = Path(args.screen)
+    with open(src) as fh:
+        header = fh.readline().rstrip("\n")
+        rows = [l.rstrip("\n") for l in fh if l.strip()]
+
+    n = min(args.n, len(rows))
+    picked = sorted(random.Random(args.seed).sample(rows, n))
+    out = Path(args.output) if args.output else src.with_name(f"{src.stem}_t{n}{src.suffix}")
+    with open(out, "w") as fh:
+        fh.write(header + "\n")
+        for r in picked:
+            fh.write(r + "\n")
+
+    n_act = sum(1 for r in picked if r.split("\t")[-1] == "1")
+    print(f"{out}: {n} ligands ({n_act} active, {n - n_act} inactive), "
+          f"seed {args.seed}, drawn from {len(rows)} rows in {src}")
 
 
 def main():
@@ -283,6 +323,14 @@ def main():
                     help="use RDKit canonical SMILES for overlap/dedup")
     pp.add_argument("--out", default="data/litpcba/prepared")
     pp.set_defaults(func=cmd_prepare)
+
+    pt = sub.add_parser("timingset",
+                        help="deterministic random N-ligand subset for timing")
+    pt.add_argument("screen", help="a prepared screen.smi")
+    pt.add_argument("-n", type=int, default=100, help="ligands to keep (default: 100)")
+    pt.add_argument("--seed", type=int, default=20261206)
+    pt.add_argument("-o", "--output", default=None)
+    pt.set_defaults(func=cmd_timingset)
 
     args = p.parse_args()
     args.func(args)
