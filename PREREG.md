@@ -209,23 +209,49 @@ three things do, and one threatens the headline.
   no direction. `--both-class active` and `--both-class inactive` exist for a
   sensitivity check; if they disagree with the headline, both get reported.
 
-**Real counts, from the inventory run 2026-12-06** (raw figures match the
-published values exactly):
+**Final prepared counts, 2026-12-06** (canonical RDKit matching, subsample
+seed 20261206, ambiguous labels dropped from both classes; raw figures match
+the published values exactly):
 
-| target | actives | unique | both-label | usable actives | inactives | unique |
+| target | raw actives | -dupes | -ambiguous | **usable actives** | inactives used | from unique |
 |---|---|---|---|---|---|---|
-| ESR1_ant | 102 | 88 | 8 | **80** | 4,948 | 3,844 |
-| MAPK1 | 308 | 308 | 6 | **302** | 62,629 | 61,694 |
+| ESR1_ant | 102 | -14 | -8 | **80** | **3,836** (all) | 3,844 |
+| MAPK1 | 308 | -0 | -6 | **302** | **10,000** (subsampled) | 61,688 |
 
-The audit paper's Table 1 gives 88 for ESR1_ant and 308 for MAPK1, matching
-our *unique* counts exactly, so its figures are deduplicated counts of this
-same full archive rather than of the AVE-unbiased subset. Worth stating in the
-write-up instead of leaving the discrepancy unexplained.
+ESR1_ant needs no subsampling at all -- its whole inactive set fits under the
+10,000 cap -- so for that target the subsample seed is not even in play, which
+is one arbitrary choice fewer.
 
-ESR1_ant's whole inactive set is small enough that no subsampling is needed:
-~80 actives against ~3,836 inactives, a 2.04% active rate, so the 1% cut is
-~39 ligands and EF 1% is capped near 49. That is another reason BEDROC
-(α = 100) and not EF is the headline.
+The audit paper's Table 1 gives 88 actives for ESR1_ant and 308 for MAPK1,
+matching our pre-ambiguity *unique* active counts exactly. Its inactive counts
+(3,820 and 61,567) do not match ours (3,844 and 61,688), and we do not know
+what accounts for the gap -- canonical and raw-string matching agree exactly
+here, so canonicalization does not explain it. Cite our own manifest numbers
+and state the active-count agreement; leave the inactive discrepancy as
+unexplained rather than guessing.
+
+**EF ceilings, and why BEDROC is still the headline.** With these counts
+ESR1_ant's 1% cut is 39 of 3,916 ligands and EF 1% is capped at 48.8; MAPK1's
+is 103 of 10,302 against 302 actives, capped at 34.1. Those are 1.4x apart,
+not the ~3x an earlier draft of this document claimed, so the
+"not comparable across targets" argument for BEDROC is weaker than stated and
+is corrected here.
+
+The stronger argument, which stands: at a 39-ligand cut each single active
+crossing the boundary moves EF 1% by 1.26 units out of a 48.8 ceiling. EF 1%
+on ESR1_ant is an integer count of 0-39 actives wearing a decimal, and a
+metric that can only take forty values is a poor instrument for a comparison
+between eight methods. BEDROC (α = 100) reads the whole early part of the
+ranking instead of one arbitrary cut.
+
+**Every EF number is reported beside its own target's ceiling**, which
+`6evaluate.py` already prints. The active-to-inactive ratio differs between
+targets -- 1:48 for ESR1_ant, 1:33 for MAPK1 -- because ESR1_ant has fewer
+inactives than the cap. We are deliberately **not** equalizing it: matching
+MAPK1 to 1:48 would mean ~14,500 inactives and 45% more docking, and the
+project's question is the comparison between methods *within* a target, where
+the ratio cancels. The consequence, stated rather than hidden: a cross-target
+EF comparison is not like-for-like and no claim will rest on one.
 
 **Stated as a limitation, not fixed:**
 
