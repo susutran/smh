@@ -230,18 +230,20 @@ here, so canonicalization does not explain it. Cite our own manifest numbers
 and state the active-count agreement; leave the inactive discrepancy as
 unexplained rather than guessing.
 
-**EF ceilings, and why BEDROC is still the headline.** With these counts
-ESR1_ant's 1% cut is 39 of 3,916 ligands and EF 1% is capped at 48.8; MAPK1's
-is 103 of 10,302 against 302 actives, capped at 34.1. Those are 1.4x apart,
+**EF ceilings, and why BEDROC is still the headline.** The cut size is
+`ceil(0.01 * n)`, which is what the code does, so with these counts ESR1_ant's
+1% cut is **40** of 3,916 ligands and EF 1% is capped at **49.0**; MAPK1's is
+**104** of 10,302 against 302 actives, capped at **34.1**. Those are 1.4x apart,
 not the ~3x an earlier draft of this document claimed, so the
 "not comparable across targets" argument for BEDROC is weaker than stated and
 is corrected here.
 
-The stronger argument, which stands: at a 39-ligand cut each single active
-crossing the boundary moves EF 1% by 1.26 units out of a 48.8 ceiling. EF 1%
-on ESR1_ant is an integer count of 0-39 actives wearing a decimal, and a
-metric that can only take forty values is a poor instrument for a comparison
-between eight methods. BEDROC (α = 100) reads the whole early part of the
+The stronger argument, which stands: at a 40-ligand cut each single active
+crossing the boundary moves EF 1% by **1.22** units out of a 49.0 ceiling. EF
+1% on ESR1_ant is an integer count of 0-40 actives wearing a decimal, and a
+metric that can take only forty-one values is a poor instrument for a
+comparison between eight methods. On MAPK1 the same step is 0.33 of 34.1, so
+this is an ESR1_ant problem specifically -- and ESR1_ant is the chosen target. BEDROC (α = 100) reads the whole early part of the
 ranking instead of one arbitrary cut.
 
 **Every EF number is reported beside its own target's ceiling**, which
