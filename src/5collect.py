@@ -21,10 +21,21 @@ Output columns:
     ligand_id, target, label, n_poses, vina, cnnscore, cnnaffinity, cnn_vs
     (plus `smiles` when the label files carry it)
 
-GUESS -- confirm against a real SDF: the property names below are GNINA
-v1.3's (minimizedAffinity, CNNscore, CNNaffinity, CNN_VS). Run with
---list-props on one chunk to print what is actually there; if the names
-differ, pass --prop-map.
+The property names below are confirmed against a real gnina v1.3.1 run on the
+cluster (2026-12-06): minimizedAffinity, CNNscore, CNNaffinity, CNN_VS, all
+four present on every pose. --list-props and --prop-map remain for a different
+gnina build.
+
+minimizedAffinity is a Vina-style energy after local minimization and is
+UNBOUNDED IN BOTH DIRECTIONS: a clashing or badly placed pose nets out
+repulsive and scores positive (+11 to +33 was seen in the ESR1_ant redock, on
+the poses at 3.6-11.1 A RMSD). Lower is better, and nothing in the evaluation
+code may assume a negative-only range -- orientation is a plain negation in
+enrich.to_higher_is_better, never a flip within an assumed interval.
+
+Per-ligand aggregation is the best pose PER SCORE, taken independently. Do not
+"simplify" this to pose 1: gnina orders poses by CNNscore, so the first pose is
+routinely not the best Vina pose.
 
 Ligands that appear in the label files but in no SDF are kept with NaN scores
 and counted. They are NOT dropped: a ligand that failed to dock is a failure

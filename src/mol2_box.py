@@ -97,14 +97,17 @@ def main():
     s = ",".join(f"{v:.3f}" for v in size)
 
     if a.args:
-        print(f"--box-center {c} --box-size {s}")
+        # The "=" form is required, not cosmetic: a box center with a negative
+        # x, as MAPK1/4zzn has (-15.182, ...), looks like an option to argparse
+        # and fails with "expected one argument".
+        print(f"--box-center={c} --box-size={s}")
     elif a.json:
         print(json.dumps(box, indent=2))
     else:
         print(f"{a.mol2.name}: {len(atoms)} heavy atoms")
         print(f"  center: {c}")
         print(f"  size:   {s}  volume {size[0]*size[1]*size[2]:.0f} A^3")
-        print(f"\n  for src/2protein.py:  --box-center {c} --box-size {s}")
+        print(f"\n  for src/2protein.py:  --box-center={c} --box-size={s}")
         if max(size) > 40:
             print("\nWARNING: box dimension >40 A. Too large for one site; it "
                   "slows docking and admits spurious poses.", file=sys.stderr)

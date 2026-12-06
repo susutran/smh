@@ -143,17 +143,28 @@ if [[ $N_IN -gt 0 && $N_LIG_OUT -lt $N_IN ]]; then
         | tee -a "$TIMING" >&2
 fi
 
-# Reduce the poses to a scores table now, so the timing run also proves the
-# property names stage 5 expects (minimizedAffinity, CNNscore, CNNaffinity,
-# CNN_VS) are really in this build's SDF. --list-props prints what is there.
+# List the SD tags the build actually writes, so the probe also confirms the
+# property names stage 5 expects. 5collect.py is not the tool for this: it
+# requires a labels argument even with --list-props, and a timing set has no
+# labels of its own. Six lines of RDKit need no contract.
 if [[ -f "$PREP_SIF" ]]; then
     echo
     echo "--- score properties present in the SDF ---"
-    apptainer exec --bind "$REPO:$REPO" "$PREP_SIF" \
-        python3 "$REPO/src/5collect.py" "$DOCKED" --list-props \
-        --target timing -o /dev/null 2>&1 | tee -a "$TIMING"
+    apptainer exec --bind "$REPO:$REPO" "$PREP_SIF" python3 -c '
+import sys
+from rdkit import Chem, RDLogger
+RDLogger.DisableLog("rdApp.*")
+mol = next(iter(Chem.ForwardSDMolSupplier(open(sys.argv[1], "rb"), sanitize=False)), None)
+if mol is None:
+    print("no readable pose")
+    raise SystemExit(1)
+props = sorted(mol.GetPropsAsDict(includePrivate=False))
+print("tags: " + (", ".join(props) or "(none)"))
+for want in ("minimizedAffinity", "CNNscore", "CNNaffinity", "CNN_VS"):
+    print(f"  {want}: {\"present\" if want in props else \"MISSING\"}")
+' "$DOCKED" 2>&1 | tee -a "$TIMING"
 else
-    echo "note: $PREP_SIF missing, skipping property check" | tee -a "$TIMING"
+    echo "note: $PREP_SIF missing, skipping the property check" | tee -a "$TIMING"
 fi
 
 echo
