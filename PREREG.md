@@ -197,6 +197,36 @@ three things do, and one threatens the headline.
   If that happens, the honest report is that the comparison cannot be made on
   this target, not a number computed on one surviving cluster.
 
+- **Structures carrying both labels are dropped**, before docking, from both
+  classes, with their ids written to `<scores>.both_class.txt`
+  (`5collect.py --both-class drop`, the default). In LIT-PCBA the same compound
+  can come out of different assay records with opposite outcomes, so the label
+  is contradictory rather than informative. Keeping it as active rewards a
+  method for ranking it high; keeping it as inactive punishes the same
+  behaviour. Either choice injects an arbitrary direction into every metric,
+  and for ESR1_ant 8 such structures are ~9% of the 88 unique actives --
+  easily enough to move EF at a 1% cut. Dropping is the only option that picks
+  no direction. `--both-class active` and `--both-class inactive` exist for a
+  sensitivity check; if they disagree with the headline, both get reported.
+
+**Real counts, from the inventory run 2026-12-06** (raw figures match the
+published values exactly):
+
+| target | actives | unique | both-label | usable actives | inactives | unique |
+|---|---|---|---|---|---|---|
+| ESR1_ant | 102 | 88 | 8 | **80** | 4,948 | 3,844 |
+| MAPK1 | 308 | 308 | 6 | **302** | 62,629 | 61,694 |
+
+The audit paper's Table 1 gives 88 for ESR1_ant and 308 for MAPK1, matching
+our *unique* counts exactly, so its figures are deduplicated counts of this
+same full archive rather than of the AVE-unbiased subset. Worth stating in the
+write-up instead of leaving the discrepancy unexplained.
+
+ESR1_ant's whole inactive set is small enough that no subsampling is needed:
+~80 actives against ~3,836 inactives, a 2.04% active rate, so the 1% cut is
+~39 ligands and EF 1% is capped near 49. That is another reason BEDROC
+(α = 100) and not EF is the headline.
+
 **Stated as a limitation, not fixed:**
 
 - With ~102 actives, few clusters clear 20 actives, possibly two. Coverage over

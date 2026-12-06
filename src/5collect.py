@@ -71,6 +71,10 @@ def parse_args():
                    help='JSON: {"SDProp": ["column", "higher|lower"], ...}')
     p.add_argument("--list-props", action="store_true",
                    help="Print the SD properties on the first record and exit")
+    p.add_argument("--both-class", default="drop",
+                   choices=["drop", "active", "inactive", "keep"],
+                   help="What to do with a structure that appears in BOTH "
+                        "classes (default: drop). See PREREG.md.")
     p.add_argument("--id-prop", default="_Name",
                    help="SD property holding the ligand id (default: _Name)")
     return p.parse_args()
@@ -266,6 +270,47 @@ def main():
         records.append(row)
 
     df = pd.DataFrame(records)
+
+    # Structures carrying both labels. In LIT-PCBA the same compound can come
+    # out of different assay records with opposite outcomes; the label is
+    # contradictory, not informative. Keeping it as active rewards a method for
+    # ranking it high and keeping it as inactive punishes the same behaviour,
+    # so either choice injects an arbitrary direction into every metric. With
+    # ~88 unique ESR1_ant actives, 8 such structures are ~9% of the actives,
+    # which is more than enough to move EF at a 1% cut. Dropping them is the
+    # only option that does not pick a direction. The rule is pre-registered
+    # and applied before any score is read.
+    if "smiles" in df.columns and args.both_class != "keep":
+        canon_all = []
+        for smi in df["smiles"]:
+            mol = Chem.MolFromSmiles(smi) if isinstance(smi, str) else None
+            canon_all.append(Chem.MolToSmiles(mol) if mol is not None else None)
+        df["_c"] = canon_all
+        act_c = set(df.loc[df["label"] == 1, "_c"].dropna())
+        ina_c = set(df.loc[df["label"] == 0, "_c"].dropna())
+        both = act_c & ina_c
+        if both:
+            hit = df["_c"].isin(both)
+            ids = sorted(df.loc[hit, "ligand_id"])
+            print(f"\n{len(both)} structures carry BOTH labels "
+                  f"({int(hit.sum())} rows). Policy: --both-class "
+                  f"{args.both_class}", file=sys.stderr)
+            dropped_path = args.output.with_name(
+                args.output.stem + ".both_class.txt")
+            dropped_path.parent.mkdir(parents=True, exist_ok=True)
+            dropped_path.write_text("\n".join(ids) + "\n")
+            print(f"  ids written to {dropped_path}", file=sys.stderr)
+            if args.both_class == "drop":
+                df = df[~hit]
+            elif args.both_class == "active":
+                df.loc[hit, "label"] = 1
+                df = df.drop_duplicates(subset=["_c", "label"])
+            elif args.both_class == "inactive":
+                df.loc[hit, "label"] = 0
+                df = df.drop_duplicates(subset=["_c", "label"])
+            print(f"  {len(df)} ligands remain "
+                  f"({int((df['label'] == 1).sum())} actives)", file=sys.stderr)
+        df = df.drop(columns=["_c"])
 
     # Duplicate structures should have been collapsed upstream by
     # litpcba.py prepare. If any survived, say so loudly: duplicate actives are
