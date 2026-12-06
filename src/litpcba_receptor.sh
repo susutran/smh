@@ -120,24 +120,54 @@ echo "--- 1b. is the co-crystal ligand the right molecule? ---" | tee -a "$LOG"
 # sha256 go in the log: an upstream edit must not quietly change what we
 # validated against. Set SMH_SKIP_LIGAND_CHECK=1 to skip it (no network).
 MAP_URL="${SMH_LIGAND_MAP_URL:-https://raw.githubusercontent.com/sievestack/lit-pcba-audit/main/pdb_to_ligand_mapping_with_smiles.csv}"
-MAP="$DIR/pdb_to_ligand_mapping_with_smiles.csv"
+MAP="${SMH_LIGAND_MAP:-$DIR/pdb_to_ligand_mapping_with_smiles.csv}"
+
+# prep.sif has no curl -- it is a miniforge image -- so fall back to python's
+# urllib, which is always there because the rest of the pipeline needs it.
+# Either way this needs a login node: compute nodes have no outbound network.
+# Already have the file? Point SMH_LIGAND_MAP at it and nothing is fetched.
+fetch_map() {
+    if [[ -s "$MAP" && -n "${SMH_LIGAND_MAP:-}" ]]; then
+        echo "using the map already at $MAP"
+        return 0
+    fi
+    if command -v curl >/dev/null; then
+        curl -fsSL --connect-timeout 20 -o "$MAP" "$MAP_URL" && return 0
+    fi
+    python3 - "$MAP_URL" "$MAP" <<'PY'
+import sys, urllib.request
+try:
+    with urllib.request.urlopen(sys.argv[1], timeout=20) as r, open(sys.argv[2], "wb") as f:
+        f.write(r.read())
+except Exception as exc:
+    print(f"urllib could not fetch it: {exc}", file=sys.stderr)
+    sys.exit(1)
+PY
+}
 
 if [[ "${SMH_SKIP_LIGAND_CHECK:-0}" == "1" ]]; then
     echo "SKIPPED (SMH_SKIP_LIGAND_CHECK=1). The box is unvalidated." | tee -a "$LOG"
-elif ! curl -fsSL --connect-timeout 20 -o "$MAP" "$MAP_URL"; then
-    echo "ERROR: could not fetch the ligand map from $MAP_URL" | tee -a "$LOG" >&2
-    echo "Run this on a login node, or re-run with SMH_SKIP_LIGAND_CHECK=1 and" \
-         "treat the box as unvalidated." | tee -a "$LOG" >&2
+elif ! fetch_map; then
+    {
+        echo "ERROR: could not fetch the ligand map from $MAP_URL"
+        echo "Fetch it outside the container, on a login node, and pass it in:"
+        echo "  curl -fsSL -o /tmp/ligmap.csv $MAP_URL"
+        echo "  SMH_LIGAND_MAP=/tmp/ligmap.csv SMH_TEMPLATE=$PDBID apptainer exec \\"
+        echo "      --bind \$PWD:\$PWD containers/prep.sif bash src/litpcba_receptor.sh $TARGET"
+        echo "Or re-run with SMH_SKIP_LIGAND_CHECK=1 and treat the box as unvalidated."
+    } | tee -a "$LOG" >&2
     exit 1
 else
     {
         echo "map url:    $MAP_URL"
-        echo "map sha256: $(sha256sum "$MAP" | cut -d' ' -f1)"
+        echo "map file:   $MAP"
+        echo "map sha256: $(python3 -c "import hashlib,sys;print(hashlib.sha256(open(sys.argv[1],'rb').read()).hexdigest())" "$MAP")"
         echo "cite:       arXiv 2507.21404, sievestack/lit-pcba-audit (no license stated)"
     } | tee -a "$LOG"
     # A graph mismatch is a hard failure. A stereo-only mismatch is a warning,
-    # because obabel's mol2 -> sdf conversion can itself drop stereochemistry,
-    # so failing on it would block work on an artefact of our own pipeline.
+    # because obabel's mol2 -> sdf conversion can itself drop stereochemistry
+    # or fail to kekulize (it warns about 1xp1), so failing on it would block
+    # work on an artefact of our own pipeline.
     if ! python3 "$REPO/src/check_ligand_identity.py" "$DIR/ligand.sdf" \
             --pdb-id "$PDBID" --map "$MAP" 2>&1 | tee -a "$LOG"; then
         echo "ERROR: refusing to build a box on a ligand that is not the one" \
