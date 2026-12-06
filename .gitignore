@@ -34,3 +34,10 @@ __pycache__/
 .vscode-server/
 .DS_Store
 *.swp
+
+# LIT-PCBA: re-fetched with src/litpcba_fetch.sh and rebuilt deterministically
+# from the recorded seed, so only the manifests are worth tracking.
+data/litpcba/*.tgz
+data/litpcba/raw/
+data/litpcba/prepared/**/*.smi
+data/litpcba/prepared/**/labels.csv

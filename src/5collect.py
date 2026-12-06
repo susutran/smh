@@ -1,0 +1,292 @@
+#!/usr/bin/env python3
+"""
+Stage 5: collect GNINA output into one tidy scores table.
+
+GNINA writes one SDF record per pose, with the scores as SD properties. This
+reduces that to one row per ligand per score, attaches activity labels, and
+writes the single CSV that every downstream evaluation step reads.
+
+    src/5collect.py out/dock_ESR1_ant_*.sdf \
+        --labels data/litpcba/prepared/ESR1_ant/labels.csv \
+        --target ESR1_ant \
+        -o out/scores_ESR1_ant.csv
+
+`--labels` is the normal path: litpcba.py prepare already writes a tab-
+delimited labels table (`sid SMILES label`) with the subsampling recorded in
+manifest.json beside it, so the labels come from one file whose provenance is
+pinned. `--actives`/`--inactives` take two plain id/SMILES files instead, for
+anything not produced by that step.
+
+Output columns:
+    ligand_id, target, label, n_poses, vina, cnnscore, cnnaffinity, cnn_vs
+    (plus `smiles` when the label files carry it)
+
+GUESS -- confirm against a real SDF: the property names below are GNINA
+v1.3's (minimizedAffinity, CNNscore, CNNaffinity, CNN_VS). Run with
+--list-props on one chunk to print what is actually there; if the names
+differ, pass --prop-map.
+
+Ligands that appear in the label files but in no SDF are kept with NaN scores
+and counted. They are NOT dropped: a ligand that failed to dock is a failure
+of the method, and silently removing it inflates every enrichment metric.
+How they are treated at evaluation time is 6evaluate.py's --failed policy.
+"""
+
+import argparse
+import json
+import sys
+from pathlib import Path
+
+import pandas as pd
+from rdkit import Chem, RDLogger
+
+RDLogger.DisableLog("rdApp.*")
+
+# score property -> (output column, better direction)
+DEFAULT_PROPS = {
+    "minimizedAffinity": ("vina", "lower"),
+    "CNNscore": ("cnnscore", "higher"),
+    "CNNaffinity": ("cnnaffinity", "higher"),
+    "CNN_VS": ("cnn_vs", "higher"),
+}
+
+
+def parse_args():
+    p = argparse.ArgumentParser(description="GNINA SDF -> tidy scores CSV.")
+    p.add_argument("sdf", type=Path, nargs="+", help="Docked SDF chunk(s)")
+    p.add_argument("--labels", type=Path, default=None,
+                   help="Labels table with id/SMILES/label columns, e.g. "
+                        "data/litpcba/prepared/<TARGET>/labels.csv")
+    p.add_argument("--actives", type=Path, default=None,
+                   help="Active ligand ids (SMILES file or one id per line)")
+    p.add_argument("--inactives", type=Path, default=None,
+                   help="Inactive ligand ids, same format")
+    p.add_argument("--label-id-col", default=None,
+                   help="Override the id column name in --labels")
+    p.add_argument("--label-smiles-col", default=None)
+    p.add_argument("--label-col", default=None)
+    p.add_argument("--target", required=True, help="Target label, e.g. ESR1_ant")
+    p.add_argument("-o", "--output", type=Path, required=True)
+    p.add_argument("--prop-map", type=Path, default=None,
+                   help='JSON: {"SDProp": ["column", "higher|lower"], ...}')
+    p.add_argument("--list-props", action="store_true",
+                   help="Print the SD properties on the first record and exit")
+    p.add_argument("--id-prop", default="_Name",
+                   help="SD property holding the ligand id (default: _Name)")
+    return p.parse_args()
+
+
+ID_ALIASES = ("sid", "ligand_id", "zincid", "id", "name", "cid")
+SMILES_ALIASES = ("smiles", "canonical_smiles")
+LABEL_ALIASES = ("label", "active", "is_active", "y")
+
+
+def read_labels(path, id_col=None, smiles_col=None, label_col=None):
+    """Read a labels table -> ({id: 0/1}, {id: smiles}).
+
+    Delimiter and column names are sniffed; pass the --label-*-col overrides
+    if the sniff guesses wrong. Labels are coerced to 0/1 and anything else
+    is an error, not a silent 0 -- a stray "NA" turning into "inactive" would
+    quietly change every metric.
+    """
+    with open(path) as fh:
+        first = fh.readline()
+    delim = "\t" if "\t" in first else ("," if "," in first else None)
+    header = [h.strip() for h in (first.split(delim) if delim else first.split())]
+    low = [h.lower() for h in header]
+
+    def pick(override, aliases, what):
+        if override:
+            if override not in header:
+                sys.exit(f"Error: {path} has no column {override!r} (has {header})")
+            return header.index(override)
+        for a in aliases:
+            if a in low:
+                return low.index(a)
+        sys.exit(f"Error: cannot find the {what} column in {path}: {header}")
+
+    i_id = pick(id_col, ID_ALIASES, "id")
+    i_lab = pick(label_col, LABEL_ALIASES, "label")
+    i_smi = None
+    if smiles_col or any(a in low for a in SMILES_ALIASES):
+        i_smi = pick(smiles_col, SMILES_ALIASES, "smiles")
+
+    labels, smiles = {}, {}
+    with open(path) as fh:
+        fh.readline()
+        for lineno, line in enumerate(fh, start=2):
+            line = line.rstrip("\n")
+            if not line.strip():
+                continue
+            parts = [p.strip() for p in (line.split(delim) if delim else line.split())]
+            if len(parts) <= max(i_id, i_lab):
+                continue
+            raw = parts[i_lab].lower()
+            if raw in ("1", "1.0", "true", "active", "yes"):
+                lab = 1
+            elif raw in ("0", "0.0", "false", "inactive", "no"):
+                lab = 0
+            else:
+                sys.exit(f"Error: {path}:{lineno}: unreadable label {parts[i_lab]!r}")
+            labels[parts[i_id]] = lab
+            if i_smi is not None and len(parts) > i_smi:
+                smiles[parts[i_id]] = parts[i_smi]
+    return labels, smiles
+
+
+def read_ids(path):
+    """Read ligand ids (+ smiles when present) from a .smi/.txt/.csv file."""
+    ids, smiles = [], {}
+    with open(path) as fh:
+        first = fh.readline()
+        fh.seek(0)
+        delim = "," if path.suffix == ".csv" else ("\t" if "\t" in first else None)
+        header_skipped = False
+        for line in fh:
+            line = line.strip()
+            if not line:
+                continue
+            parts = line.split(delim) if delim else line.split()
+            if not header_skipped:
+                header_skipped = True
+                low = [p.lower() for p in parts]
+                if any(a in low for a in ID_ALIASES + SMILES_ALIASES):
+                    continue            # it was a header
+            if len(parts) == 1:
+                ids.append(parts[0])
+            else:
+                # LIT-PCBA ships "<smiles> <id>"; a .smi can also be "<id> <smiles>".
+                a, b = parts[0], parts[1]
+                if Chem.MolFromSmiles(a) is not None and Chem.MolFromSmiles(b) is None:
+                    ids.append(b)
+                    smiles[b] = a
+                else:
+                    ids.append(a)
+                    smiles[a] = b
+    return ids, smiles
+
+
+def main():
+    args = parse_args()
+    props = dict(DEFAULT_PROPS)
+    if args.prop_map:
+        props = {k: tuple(v) for k, v in json.loads(args.prop_map.read_text()).items()}
+
+    if not args.labels and not (args.actives and args.inactives):
+        sys.exit("Error: give either --labels, or both --actives and --inactives")
+    if args.labels and (args.actives or args.inactives):
+        sys.exit("Error: --labels and --actives/--inactives are alternatives")
+
+    missing = [f for f in args.sdf if not f.is_file()]
+    if missing:
+        sys.exit(f"Error: not found: {missing}")
+    for f in (args.labels, args.actives, args.inactives):
+        if f is not None and not f.is_file():
+            sys.exit(f"Error: not found: {f}")
+
+    if args.list_props:
+        for mol in Chem.SDMolSupplier(str(args.sdf[0]), sanitize=False):
+            if mol is None:
+                continue
+            print(f"_Name = {mol.GetProp('_Name') if mol.HasProp('_Name') else ''}")
+            for k in mol.GetPropNames():
+                print(f"{k} = {mol.GetProp(k)}")
+            return 0
+        sys.exit("Error: no readable records.")
+
+    if args.labels:
+        labels, smiles = read_labels(args.labels, args.label_id_col,
+                                     args.label_smiles_col, args.label_col)
+        n_a = sum(labels.values())
+        print(f"labels: {args.labels} -> {n_a} actives, {len(labels) - n_a} "
+              f"inactives", flush=True)
+    else:
+        act_ids, act_smi = read_ids(args.actives)
+        inact_ids, inact_smi = read_ids(args.inactives)
+        labels = {i: 1 for i in act_ids}
+        overlap = set(act_ids) & set(inact_ids)
+        if overlap:
+            print(f"WARNING: {len(overlap)} ids are in BOTH label files; "
+                  f"treating them as active. Example: {sorted(overlap)[:3]}",
+                  file=sys.stderr)
+        for i in inact_ids:
+            labels.setdefault(i, 0)
+        smiles = {**inact_smi, **act_smi}
+        print(f"labels: {len(act_ids)} actives, {len(inact_ids)} inactives "
+              f"({len(labels)} unique ids)", flush=True)
+    if not labels:
+        sys.exit("Error: no labels read.")
+
+    best = {}       # id -> {col: best value}
+    n_poses = {}
+    unlabeled, unparsed = set(), 0
+
+    for path in args.sdf:
+        for mol in Chem.SDMolSupplier(str(path), sanitize=False):
+            if mol is None:
+                unparsed += 1
+                continue
+            if args.id_prop == "_Name":
+                lid = mol.GetProp("_Name") if mol.HasProp("_Name") else ""
+            else:
+                lid = mol.GetProp(args.id_prop) if mol.HasProp(args.id_prop) else ""
+            lid = lid.strip()
+            if not lid:
+                unparsed += 1
+                continue
+            if lid not in labels:
+                unlabeled.add(lid)
+                continue
+            n_poses[lid] = n_poses.get(lid, 0) + 1
+            row = best.setdefault(lid, {})
+            for prop, (col, direction) in props.items():
+                if not mol.HasProp(prop):
+                    continue
+                try:
+                    val = float(mol.GetProp(prop))
+                except ValueError:
+                    continue
+                cur = row.get(col)
+                if cur is None:
+                    row[col] = val
+                elif direction == "lower":
+                    row[col] = min(cur, val)
+                else:
+                    row[col] = max(cur, val)
+        print(f"  read {path.name}: {len(best)} ligands so far", flush=True)
+
+    cols = [c for c, _ in props.values()]
+    records = []
+    for lid, lab in labels.items():
+        row = {"ligand_id": lid, "target": args.target, "label": lab,
+               "n_poses": n_poses.get(lid, 0)}
+        row.update({c: best.get(lid, {}).get(c, float("nan")) for c in cols})
+        if lid in smiles:
+            row["smiles"] = smiles[lid]
+        records.append(row)
+
+    df = pd.DataFrame(records)
+    args.output.parent.mkdir(parents=True, exist_ok=True)
+    df.to_csv(args.output, index=False)
+
+    n_docked = int((df["n_poses"] > 0).sum())
+    print(f"\nwrote {args.output}  ({len(df)} ligands)")
+    print(f"  docked:     {n_docked}")
+    print(f"  not docked: {len(df) - n_docked}")
+    for cls, name in ((1, "actives"), (0, "inactives")):
+        sub = df[df["label"] == cls]
+        print(f"    {name:<10} {len(sub):>7}  docked {int((sub['n_poses'] > 0).sum()):>7}")
+    if unparsed:
+        print(f"  unreadable/unnamed records: {unparsed}")
+    if unlabeled:
+        print(f"\nWARNING: {len(unlabeled)} docked ids are in no label file, "
+              f"e.g. {sorted(unlabeled)[:3]}. Id mismatch between the ligand "
+              f"prep and the label files?", file=sys.stderr)
+    if n_docked < 0.95 * len(df):
+        print("\nWARNING: >5% of ligands have no pose. Check the prep failures "
+              "before reading any enrichment number.", file=sys.stderr)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

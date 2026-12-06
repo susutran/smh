@@ -1,0 +1,25 @@
+# The working copy lives on Windows but every script runs on Linux.
+# A .sbatch or .sh checked out with CRLF fails on the cluster with
+# "bad interpreter: /bin/bash^M", so pin text files to LF in the repo
+# AND in the working tree.
+* text=auto eol=lf
+
+*.sh      text eol=lf
+*.sbatch  text eol=lf
+*.py      text eol=lf
+*.def     text eol=lf
+*.md      text eol=lf
+*.json    text eol=lf
+*.txt     text eol=lf
+*.csv     text eol=lf
+
+# Structure and pose files are plain text and column-based; LF keeps them
+# readable by RDKit/gemmi on Linux and avoids a permanently dirty working tree.
+*.pdb   text eol=lf
+*.cif   text eol=lf
+*.sdf   text eol=lf
+*.mol2  text eol=lf
+*.fasta text eol=lf
+
+*.sif binary
+*.tgz binary

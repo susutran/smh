@@ -1,0 +1,292 @@
+#!/usr/bin/env python3
+"""
+LIT-PCBA data inventory and screening-set preparation.
+
+Two subcommands:
+
+  inventory  Walk an extracted LIT-PCBA tree and report, per target, the real
+             number of actives and inactives, duplicate SMILES within each
+             class, SMILES appearing in BOTH classes, and which structure
+             files (protein/ligand mol2) are present. Writes a TSV.
+
+  prepare    For the chosen targets, keep all actives, subsample the inactives
+             with a FIXED seed, and write the screening set plus a manifest
+             recording the seed, the counts and sha256 of every input and
+             output. Nothing downstream is reproducible without that manifest.
+
+Stdlib only, so it runs with the bare `python3` on a login node -- no
+container, no RDKit. `--canonical` additionally canonicalizes SMILES with
+RDKit when it happens to be importable (run inside prep.sif for that);
+without it, duplicate detection is raw-string only and will UNDERCOUNT
+duplicates that differ only in SMILES writing.
+
+Usage:
+  python3 src/litpcba.py inventory data/litpcba/raw
+  python3 src/litpcba.py inventory data/litpcba/raw --canonical
+  python3 src/litpcba.py prepare data/litpcba/raw \
+      --targets ESR1_ant MAPK1 --n-inactives 10000 --seed 20261206
+"""
+
+import argparse
+import hashlib
+import json
+import random
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+
+SCHEMA = 1
+
+# LIT-PCBA ships, per target directory:
+#   active.smi / inactive.smi            full sets ("SMILES SID" per line)
+#   active_T/V.smi, inactive_T/V.smi     the authors' train/validation split
+#   <PDBID>_protein.mol2, <PDBID>_ligand.mol2
+# We deliberately use the FULL sets, not _T/_V: this is a retrospective
+# docking benchmark with no training, so the authors' ML split is irrelevant
+# and using only _V would silently throw away most of the data.
+ACTIVE_FILE = "active.smi"
+INACTIVE_FILE = "inactive.smi"
+
+
+def sha256(path, chunk=1 << 20):
+    h = hashlib.sha256()
+    with open(path, "rb") as fh:
+        for block in iter(lambda: fh.read(chunk), b""):
+            h.update(block)
+    return h.hexdigest()
+
+
+def read_smi(path):
+    """Yield (sid, smiles) from a LIT-PCBA .smi file.
+
+    Lines are "<SMILES> <SID>" with no header. Malformed lines are reported
+    and skipped rather than fatal, but the count of them is returned so a
+    quietly truncated download cannot pass as a clean file.
+    """
+    rows, bad = [], []
+    with open(path, encoding="utf-8", errors="replace") as fh:
+        for lineno, line in enumerate(fh, start=1):
+            parts = line.split()
+            if not parts:
+                continue
+            if len(parts) < 2:
+                bad.append(lineno)
+                continue
+            rows.append((parts[1], parts[0]))
+    return rows, bad
+
+
+def canonicalizer(enabled):
+    """Return a SMILES -> key function. Identity unless RDKit is available."""
+    if not enabled:
+        return (lambda s: s), False
+    try:
+        from rdkit import Chem, RDLogger
+    except ImportError:
+        print("warning: --canonical given but RDKit not importable; "
+              "falling back to raw-string comparison", file=sys.stderr)
+        return (lambda s: s), False
+    RDLogger.DisableLog("rdApp.*")
+
+    def key(s):
+        mol = Chem.MolFromSmiles(s)
+        return Chem.MolToSmiles(mol) if mol is not None else f"UNPARSED:{s}"
+
+    return key, True
+
+
+def find_targets(root):
+    """Map target name -> directory, for every dir holding an active.smi."""
+    root = Path(root)
+    out = {}
+    for path in sorted(root.rglob(ACTIVE_FILE)):
+        out[path.parent.name] = path.parent
+    return out
+
+
+def cmd_inventory(args):
+    targets = find_targets(args.root)
+    if not targets:
+        sys.exit(f"Error: no {ACTIVE_FILE} found under {args.root}. "
+                 "Did the archive extract?")
+
+    key, canon = canonicalizer(args.canonical)
+    out_path = Path(args.output)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+
+    header = ["target", "n_active", "n_active_unique", "n_inactive",
+              "n_inactive_unique", "n_in_both", "ratio", "mol2_files",
+              "malformed_lines"]
+    rows = []
+
+    for name, d in targets.items():
+        act, bad_a = read_smi(d / ACTIVE_FILE)
+        inact_path = d / INACTIVE_FILE
+        if inact_path.is_file():
+            inact, bad_i = read_smi(inact_path)
+        else:
+            inact, bad_i = [], []
+            print(f"warning: {name}: no {INACTIVE_FILE}", file=sys.stderr)
+
+        ka = {key(s) for _, s in act}
+        ki = {key(s) for _, s in inact}
+        both = ka & ki
+
+        mol2 = sorted(p.name for p in d.glob("*.mol2"))
+        rows.append([
+            name, len(act), len(ka), len(inact), len(ki), len(both),
+            f"{len(inact) / len(act):.1f}" if act else "NA",
+            ";".join(mol2) if mol2 else "NONE",
+            len(bad_a) + len(bad_i),
+        ])
+
+    rows.sort(key=lambda r: r[0])
+    with open(out_path, "w") as fh:
+        fh.write("\t".join(header) + "\n")
+        for r in rows:
+            fh.write("\t".join(str(x) for x in r) + "\n")
+
+    widths = [max(len(str(r[i])) for r in [header] + rows) for i in range(len(header))]
+    for r in [header] + rows:
+        print("  ".join(str(x).ljust(w) for x, w in zip(r, widths)))
+    print(f"\nSMILES comparison: {'canonical (RDKit)' if canon else 'raw string'}")
+    print(f"wrote {out_path}")
+    print("\nn_in_both > 0 means the same structure is labelled active for one "
+          "assay and inactive for another in the SAME target set; decide "
+          "explicitly how to treat those before looking at any score.")
+
+
+def cmd_prepare(args):
+    targets = find_targets(args.root)
+    missing = [t for t in args.targets if t not in targets]
+    if missing:
+        sys.exit(f"Error: target(s) not found under {args.root}: "
+                 f"{', '.join(missing)}\nAvailable: {', '.join(sorted(targets))}")
+
+    key, canon = canonicalizer(args.canonical)
+    out_root = Path(args.out)
+    out_root.mkdir(parents=True, exist_ok=True)
+
+    for name in args.targets:
+        d = targets[name]
+        act, _ = read_smi(d / ACTIVE_FILE)
+        inact, _ = read_smi(d / INACTIVE_FILE)
+
+        if args.drop_overlap:
+            ka = {key(s) for _, s in act}
+            before = len(inact)
+            inact = [(sid, s) for sid, s in inact if key(s) not in ka]
+            dropped = before - len(inact)
+        else:
+            dropped = 0
+
+        # Sort before sampling: the draw must not depend on the order the
+        # file happened to be written in, so a re-download cannot change it.
+        inact = sorted(set(inact))
+        n_req = args.n_inactives
+        if n_req <= 0 or n_req >= len(inact):
+            picked, subsampled = inact, False
+        else:
+            picked = sorted(random.Random(args.seed).sample(inact, n_req))
+            subsampled = True
+
+        tdir = out_root / name
+        tdir.mkdir(parents=True, exist_ok=True)
+
+        def write_smi(path, rows, label):
+            with open(path, "w") as fh:
+                fh.write("sid\tSMILES\tlabel\n")
+                for sid, smi in rows:
+                    fh.write(f"{sid}\t{smi}\t{label}\n")
+
+        write_smi(tdir / "actives.smi", act, 1)
+        write_smi(tdir / "inactives.smi", picked, 0)
+        with open(tdir / "screen.smi", "w") as fh:
+            fh.write("sid\tSMILES\tlabel\n")
+            for sid, smi in act:
+                fh.write(f"{sid}\t{smi}\t1\n")
+            for sid, smi in picked:
+                fh.write(f"{sid}\t{smi}\t0\n")
+        with open(tdir / "labels.csv", "w") as fh:
+            fh.write("sid,label\n")
+            for sid, _ in act:
+                fh.write(f"{sid},1\n")
+            for sid, _ in picked:
+                fh.write(f"{sid},0\n")
+
+        manifest = {
+            "schema": SCHEMA,
+            "target": name,
+            "created_utc": datetime.now(timezone.utc).isoformat(),
+            "source_dir": str(d),
+            "seed": args.seed,
+            "sampler": "python random.Random(seed).sample over sorted unique "
+                       "(sid, smiles) pairs",
+            "smiles_comparison": "canonical_rdkit" if canon else "raw_string",
+            "drop_overlap": bool(args.drop_overlap),
+            "n_actives": len(act),
+            "n_inactives_source": len(inact) + dropped,
+            "n_inactives_dropped_as_overlap": dropped,
+            "n_inactives_requested": n_req,
+            "n_inactives_kept": len(picked),
+            "subsampled": subsampled,
+            "inputs_sha256": {
+                f: sha256(d / f) for f in (ACTIVE_FILE, INACTIVE_FILE)
+                if (d / f).is_file()
+            },
+            "outputs_sha256": {
+                p.name: sha256(p) for p in sorted(tdir.glob("*"))
+                if p.is_file() and p.name != "manifest.json"
+            },
+            "structure_files": sorted(p.name for p in d.glob("*.mol2")),
+        }
+        with open(tdir / "manifest.json", "w") as fh:
+            json.dump(manifest, fh, indent=2)
+            fh.write("\n")
+
+        print(f"{name}: {len(act)} actives, {len(picked)} inactives"
+              f"{f' (sampled from {len(inact)}, seed {args.seed})' if subsampled else ' (all)'}"
+              f"{f', {dropped} dropped as active/inactive overlap' if dropped else ''}"
+              f" -> {tdir}")
+
+    print("\nPrepared files are tab-delimited with a header, so stage 1 reads "
+          "them as:\n  sbatch sbatch/1ligand.sbatch <path>/screen.smi "
+          "--id-col sid --smiles-col SMILES")
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__,
+                                formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = p.add_subparsers(dest="cmd", required=True)
+
+    pi = sub.add_parser("inventory", help="report real per-target counts")
+    pi.add_argument("root", help="extracted LIT-PCBA directory")
+    pi.add_argument("-o", "--output", default="out/litpcba_inventory.tsv")
+    pi.add_argument("--canonical", action="store_true",
+                    help="canonicalize SMILES with RDKit before comparing")
+    pi.set_defaults(func=cmd_inventory)
+
+    pp = sub.add_parser("prepare", help="build screening sets")
+    pp.add_argument("root", help="extracted LIT-PCBA directory")
+    pp.add_argument("--targets", nargs="+", required=True,
+                    help="target directory names, e.g. ESR1_ant MAPK1")
+    pp.add_argument("--n-inactives", type=int, default=10000,
+                    help="inactives to keep per target; 0 or >= available "
+                         "keeps all (default: 10000)")
+    pp.add_argument("--seed", type=int, default=20261206,
+                    help="subsampling seed, recorded in the manifest "
+                         "(default: 20261206)")
+    pp.add_argument("--drop-overlap", action="store_true",
+                    help="drop inactives whose SMILES also appears among the "
+                         "actives of the same target")
+    pp.add_argument("--canonical", action="store_true",
+                    help="use RDKit canonical SMILES for overlap/dedup")
+    pp.add_argument("--out", default="data/litpcba/prepared")
+    pp.set_defaults(func=cmd_prepare)
+
+    args = p.parse_args()
+    args.func(args)
+
+
+if __name__ == "__main__":
+    main()
