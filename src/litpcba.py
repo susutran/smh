@@ -251,13 +251,29 @@ def cmd_prepare(args):
         else:
             dup_act = dup_inact = 0
 
-        if args.drop_overlap:
-            ka = {key(s) for _, s in act}
+        # The same structure is labelled active and inactive within one target
+        # (8 molecules in ESR1_ant, 6 in MAPK1): different PubChem assays
+        # disagree. Default is to remove it from BOTH classes. An ambiguous
+        # label is not evidence either way: keeping it active rewards a method
+        # for finding something the data cannot confirm, keeping it inactive
+        # punishes a method for finding something that may well bind.
+        ka = {key(s) for _, s in act}
+        ki = {key(s) for _, s in inact}
+        both = ka & ki
+        dropped_act = dropped = 0
+        if args.overlap == "drop-both":
+            before_a, before_i = len(act), len(inact)
+            act = [(sid, s) for sid, s in act if key(s) not in both]
+            inact = [(sid, s) for sid, s in inact if key(s) not in both]
+            dropped_act, dropped = before_a - len(act), before_i - len(inact)
+        elif args.overlap == "drop-inactive":
             before = len(inact)
-            inact = [(sid, s) for sid, s in inact if key(s) not in ka]
+            inact = [(sid, s) for sid, s in inact if key(s) not in both]
             dropped = before - len(inact)
-        else:
-            dropped = 0
+        elif both:
+            print(f"warning: {name}: {len(both)} structure(s) labelled both "
+                  "active and inactive, kept in both (--overlap report)",
+                  file=sys.stderr)
 
         # Sort before sampling: the draw must not depend on the order the
         # file happened to be written in, so a re-download cannot change it.
@@ -324,7 +340,9 @@ def cmd_prepare(args):
             "sampler": "python random.Random(seed).sample over sorted unique "
                        "(sid, smiles) pairs",
             "smiles_comparison": "canonical_rdkit" if canon else "raw_string",
-            "drop_overlap": bool(args.drop_overlap),
+            "overlap_policy": args.overlap,
+            "n_labelled_both_active_and_inactive": len(both),
+            "n_actives_dropped_as_ambiguous": dropped_act,
             "dedupe": bool(args.dedupe),
             "n_duplicate_actives_dropped": dup_act,
             "n_duplicate_inactives_dropped": dup_inact,
@@ -350,7 +368,7 @@ def cmd_prepare(args):
 
         print(f"{name}: {len(act)} actives, {len(picked)} inactives"
               f"{f' (sampled from {len(inact)}, seed {args.seed})' if subsampled else ' (all)'}"
-              f"{f', {dropped} dropped as active/inactive overlap' if dropped else ''}"
+              f"{f', {dropped_act}+{dropped} dropped as ambiguous' if (dropped or dropped_act) else ''}"
               f" -> {tdir}")
         if args.dedupe:
             print(f"  exact duplicates dropped: {dup_act} active, "
@@ -413,9 +431,12 @@ def main():
     pp.add_argument("--no-dedupe", dest="dedupe", action="store_false",
                     help="keep exact duplicate SMILES within a class. Default "
                          "is to collapse them, keeping the lowest id.")
-    pp.add_argument("--drop-overlap", action="store_true",
-                    help="drop inactives whose SMILES also appears among the "
-                         "actives of the same target")
+    pp.add_argument("--overlap", choices=("drop-both", "drop-inactive", "report"),
+                    default="drop-both",
+                    help="what to do with a structure labelled both active and "
+                         "inactive in the same target. drop-both (default) "
+                         "removes it from both classes; drop-inactive keeps it "
+                         "as an active; report keeps it in both and warns.")
     pp.add_argument("--canonical", action="store_true",
                     help="use RDKit canonical SMILES for overlap/dedup")
     pp.add_argument("--out", default="data/litpcba/prepared")
