@@ -383,3 +383,65 @@ the original guesses into facts.
 single-column file → unranked set) instead of hardcoding one, so a ranked
 hits file is no longer silently scored as a set. Applied at susu's go-ahead,
 2026-12-06.
+
+---
+
+## 7. The ESR1_ant query, fixed 2026-12-06
+
+Run on LIT-PCBA's own `1xp1_ligand.mol2`, the bond-order check passed:
+`PROTONATION DIFFERS, skeleton identical`, charge +1 on the pyrrolidine N,
+33 features, **none disputed** by pharmit's SMARTS. Full table in
+`data/pharm/ESR1_ant/features.csv`.
+
+Assigning the three polar features to subpockets (resolved against
+`data/ESR1/AIH_native.sdf`, which shares the coordinates; the phenol fused to
+the sulfur-containing ring is the benzoxathiin-6-ol, the other is the pendant
+4-hydroxyphenyl):
+
+| feature | coordinates | contact | subpocket |
+|---|---|---|---|
+| pyrrolidinium N⁺ | 32.600, −4.042, 20.300 | O at 2.70 Å | Asp351 — the antagonist salt bridge |
+| benzoxathiin-6-ol O (A-ring phenol) | 25.010, −0.983, 26.658 | O at 2.72 Å | Glu353 carboxylate |
+| 4-hydroxyphenyl O | 36.036, 2.308, 28.108 | N at 2.79 Å | His524 |
+
+That is the textbook ER antagonist triad at textbook distances, which is
+independent evidence that the template and its coordinates are sound.
+
+**The query is three points:**
+
+| # | pharmit type | x, y, z | radius |
+|---|---|---|---|
+| 1 | `PositiveIon` | 32.600, −4.042, 20.300 | 0.75 |
+| 2 | `HydrogenDonor` | 25.010, −0.983, 26.658 | 0.50 |
+| 3 | `Aromatic` | 27.530, −1.565, 27.631 | 1.10 |
+
+Radii are pharmit's own defaults for those types. Inter-point distances:
+1↔2 10.36 Å, 1↔3 9.25 Å, 2↔3 2.76 Å.
+
+**Why these three, on interaction grounds, before any enrichment number:**
+
+- The **PositiveIon** is the one feature that distinguishes an antagonist
+  from an agonist. The cationic side chain reaching Asp351 is what displaces
+  helix 12; `ESR1_ant` is an antagonist set, so this is the feature the label
+  is about. Nothing else in the ligand carries that information.
+- The **A-ring phenol donor** is the most conserved interaction in the
+  receptor: every ER ligand from estradiol onward puts a phenol or equivalent
+  on Glu353/Arg394. Omitting it would let the query match anything with a
+  basic amine in roughly the right place.
+- The **Aromatic** point holds the other two in register. Two points alone
+  fix a distance but not a geometry, and a flexible amine-plus-hydroxyl chain
+  would satisfy them in conformations that have nothing to do with the
+  pocket. It is placed on the A-ring, not the other two rings, because the
+  A-ring is the part of the scaffold that is conserved across ER chemotypes.
+
+**Deliberately excluded**, and this is the substantive choice: the His524
+phenol donor at 36.036, 2.308, 28.108. It is a real, well-formed contact at
+2.79 Å, and adding it would make a four-point query that is more faithful to
+*this* ligand. It is left out because it is faithful to this ligand rather
+than to the class: it requires a second hydroxyl at a specific point, which
+raloxifene has and tamoxifen and most of the diverse LIT-PCBA actives do not.
+The three-point query is the SERM pharmacophore; the four-point query is
+compound 15's pharmacophore.
+
+Per the rule in section 4, this query is screened once. If it is later
+revised, the write-up reports both and which came first.
