@@ -90,6 +90,45 @@ done
 echo "  atoms in PDB: $(grep -c '^\(ATOM\|HETATM\)' "$DIR/${PDBID}_protein.pdb")" | tee -a "$LOG"
 
 echo | tee -a "$LOG"
+echo "--- 1b. is the co-crystal ligand the right molecule? ---" | tee -a "$LOG"
+# The audit behind arXiv 2507.21404 (sievestack/lit-pcba-audit) found incorrect
+# ligand data in LIT-PCBA's .mol2 files. The box and the redock reference both
+# come from that file, so a wrong ligand here invalidates every number
+# downstream while looking perfectly healthy. Compare it against the audit's
+# corrected pdb -> ligand -> SMILES table before building anything.
+#
+# The table is FETCHED AT RUNTIME, so this step needs a login node, and the
+# repo carries no license so we cite it rather than vendor it. Its URL and
+# sha256 go in the log: an upstream edit must not quietly change what we
+# validated against. Set SMH_SKIP_LIGAND_CHECK=1 to skip it (no network).
+MAP_URL="${SMH_LIGAND_MAP_URL:-https://raw.githubusercontent.com/sievestack/lit-pcba-audit/main/pdb_to_ligand_mapping_with_smiles.csv}"
+MAP="$DIR/pdb_to_ligand_mapping_with_smiles.csv"
+
+if [[ "${SMH_SKIP_LIGAND_CHECK:-0}" == "1" ]]; then
+    echo "SKIPPED (SMH_SKIP_LIGAND_CHECK=1). The box is unvalidated." | tee -a "$LOG"
+elif ! curl -fsSL --connect-timeout 20 -o "$MAP" "$MAP_URL"; then
+    echo "ERROR: could not fetch the ligand map from $MAP_URL" | tee -a "$LOG" >&2
+    echo "Run this on a login node, or re-run with SMH_SKIP_LIGAND_CHECK=1 and" \
+         "treat the box as unvalidated." | tee -a "$LOG" >&2
+    exit 1
+else
+    {
+        echo "map url:    $MAP_URL"
+        echo "map sha256: $(sha256sum "$MAP" | cut -d' ' -f1)"
+        echo "cite:       arXiv 2507.21404, sievestack/lit-pcba-audit (no license stated)"
+    } | tee -a "$LOG"
+    # A graph mismatch is a hard failure. A stereo-only mismatch is a warning,
+    # because obabel's mol2 -> sdf conversion can itself drop stereochemistry,
+    # so failing on it would block work on an artefact of our own pipeline.
+    if ! python3 "$REPO/src/check_ligand_identity.py" "$DIR/ligand.sdf" \
+            --pdb-id "$PDBID" --map "$MAP" 2>&1 | tee -a "$LOG"; then
+        echo "ERROR: refusing to build a box on a ligand that is not the one" \
+             "the audit lists for $PDBID." | tee -a "$LOG" >&2
+        exit 1
+    fi
+fi
+
+echo | tee -a "$LOG"
 echo "--- 2. box from the co-crystal ligand ---" | tee -a "$LOG"
 python3 "$REPO/src/mol2_box.py" "$LIGAND" --padding "$PADDING" \
     --min-size "$MIN_SIZE" -o "$DIR/ligand_box.json" 2>&1 | tee -a "$LOG"
