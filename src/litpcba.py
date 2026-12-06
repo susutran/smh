@@ -172,6 +172,39 @@ def cmd_prepare(args):
         act, _ = read_smi(d / ACTIVE_FILE)
         inact, _ = read_smi(d / INACTIVE_FILE)
 
+        # Collapse exact duplicates within each class. Duplicate actives are
+        # perfectly correlated, so they move every enrichment metric without
+        # adding information (arXiv 2507.21404 reports this for LIT-PCBA).
+        # Exact duplicates can carry DIFFERENT SIDs, so the survivor is fixed
+        # by rule -- lowest id by string sort -- and every dropped id is
+        # written out, so the label table and the docked SDF cannot disagree
+        # about which id survived.
+        dup_log = []
+
+        def dedupe(rows, cls):
+            seen, out = {}, []
+            for sid, smi in sorted(rows):
+                k = key(smi)
+                if k in seen:
+                    dup_log.append((sid, smi, cls, seen[k]))
+                    continue
+                seen[k] = sid
+                out.append((sid, smi))
+            return out
+
+        if args.dedupe:
+            n_act_before, n_inact_before = len(act), len(inact)
+            act = dedupe(act, "active")
+            inact = dedupe(inact, "inactive")
+            dup_act = n_act_before - len(act)
+            dup_inact = n_inact_before - len(inact)
+            if not canon:
+                print(f"warning: {name}: deduplicating on RAW SMILES strings. "
+                      "Run with --canonical (inside prep.sif) or duplicates "
+                      "written differently will survive.", file=sys.stderr)
+        else:
+            dup_act = dup_inact = 0
+
         if args.drop_overlap:
             ka = {key(s) for _, s in act}
             before = len(inact)
@@ -227,7 +260,15 @@ def cmd_prepare(args):
             print(f"warning: {name}: no *.mol2 in {d}; receptor prep has no "
                   "structure to work from", file=sys.stderr)
 
+        if dup_log:
+            with open(tdir / "dropped_duplicates.tsv", "w") as fh:
+                fh.write("dropped_sid\tSMILES\tclass\tkept_sid\n")
+                for sid, smi, cls, kept in dup_log:
+                    fh.write(f"{sid}\t{smi}\t{cls}\t{kept}\n")
+
         written = ["actives.smi", "inactives.smi", "screen.smi", "labels.csv"]
+        if dup_log:
+            written.append("dropped_duplicates.tsv")
         manifest = {
             "schema": SCHEMA,
             "target": name,
@@ -238,6 +279,10 @@ def cmd_prepare(args):
                        "(sid, smiles) pairs",
             "smiles_comparison": "canonical_rdkit" if canon else "raw_string",
             "drop_overlap": bool(args.drop_overlap),
+            "dedupe": bool(args.dedupe),
+            "n_duplicate_actives_dropped": dup_act,
+            "n_duplicate_inactives_dropped": dup_inact,
+            "duplicate_survivor_rule": "lowest sid by string sort",
             "n_actives": len(act),
             "n_inactives_source": len(inact) + dropped,
             "n_inactives_dropped_as_overlap": dropped,
@@ -262,6 +307,10 @@ def cmd_prepare(args):
               f"{f' (sampled from {len(inact)}, seed {args.seed})' if subsampled else ' (all)'}"
               f"{f', {dropped} dropped as active/inactive overlap' if dropped else ''}"
               f" -> {tdir}")
+        if args.dedupe:
+            print(f"  exact duplicates dropped: {dup_act} active, "
+                  f"{dup_inact} inactive"
+                  + (f" (ids in {tdir / 'dropped_duplicates.tsv'})" if dup_log else ""))
         print(f"  structures copied: {', '.join(copied) if copied else 'NONE'}")
 
     print("\nPrepared files are tab-delimited with a header, so stage 1 reads "
@@ -316,6 +365,9 @@ def main():
     pp.add_argument("--seed", type=int, default=20261206,
                     help="subsampling seed, recorded in the manifest "
                          "(default: 20261206)")
+    pp.add_argument("--no-dedupe", dest="dedupe", action="store_false",
+                    help="keep exact duplicate SMILES within a class. Default "
+                         "is to collapse them, keeping the lowest id.")
     pp.add_argument("--drop-overlap", action="store_true",
                     help="drop inactives whose SMILES also appears among the "
                          "actives of the same target")
