@@ -156,13 +156,21 @@ fi
 
 # --- recent failures ------------------------------------------------------
 echo
-echo "--- recent errors (last 5 non-empty .err) ---"
+# With the age shown, because an .err from a run that has since been fixed
+# looks exactly like a current failure when it is only sorted by recency.
+echo "--- recent errors (last 5 non-empty .err, newest first) ---"
 found=0
-while read -r f; do
+now=$(date +%s)
+while read -r ts f; do
     [[ -n "$f" ]] || continue
     found=1
-    echo "  $f:"
+    age=$(( (now - ${ts%.*}) / 60 ))
+    if   [[ $age -lt 90   ]]; then when="${age}m ago"
+    elif [[ $age -lt 2880 ]]; then when="$((age / 60))h ago"
+    else                           when="$((age / 1440))d ago -- probably stale"
+    fi
+    echo "  $f  ($when):"
     tail -3 "$f" | sed 's/^/      /'
 done < <(find logs -name '*.err' -size +0 -printf '%T@ %p\n' 2>/dev/null \
-         | sort -rn | head -5 | cut -d' ' -f2-)
+         | sort -rn | head -5)
 [[ $found -eq 0 ]] && echo "  none"
