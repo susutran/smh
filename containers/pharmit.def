@@ -1,0 +1,81 @@
+Bootstrap: docker
+From: dkoes/pharmit:latest
+
+# pharmit (Pharmer) for the pharmacophore stage of the smh pipeline.
+# Serves stages P2/P3: build a pharmacophore database over the screening
+# library, then search it with a query.
+#
+# Built the same way gnina.sif was: straight from the author's Docker image,
+# so there is nothing to compile and no root needed. This is NOT a source
+# build -- pharmit's README build recipe wants apt-level packages plus
+# OpenBabel and smina from source, which is what made a source build
+# impractical on the cluster. The image already contains a linked binary at
+#   /root/pharmit-code/src/Release/pharmitserver
+# and every shared library it needs (boost 1.54, libopenbabel.so.4,
+# libjsoncpp, libann, libfcgi, libcgicc, libtcmalloc_minimal).
+#
+# Build (CPU node; no GPU, no network beyond the pull):
+#   export APPTAINER_CACHEDIR=/scratch/$USER/.apptainer
+#   export APPTAINER_TMPDIR=/tmp/$USER-build && mkdir -p $APPTAINER_TMPDIR
+#   apptainer build --ignore-fakeroot-command pharmit.sif pharmit.def
+#
+# Verify:
+#   apptainer exec pharmit.sif pharmitserver --help
+#   apptainer exec pharmit.sif pharmitserver -cmd dbcreate --help
+#
+# CAVEAT, read before trusting a result: the image was pushed 2016-03-10 and
+# its base is Ubuntu 14.04. The binary is self-contained, so it runs -- but
+# it is a decade older than the hosted server at pharmit.csb.pitt.edu. Build
+# the database and search it with THIS binary and the two are consistent with
+# each other; do not mix a database or a hit list from here with one from the
+# hosted server and treat them as the same method. If the write-up says
+# "pharmit", it should say which.
+#
+# %post is a symlink and nothing else on purpose. The 14.04 apt
+# repositories are long gone, so any apt-get in here would fail the build.
+
+%post
+    set -e
+    mkdir -p /usr/local/bin
+    ln -sf /root/pharmit-code/src/Release/pharmitserver /usr/local/bin/pharmitserver
+    # Also expose the bundled helper scripts; createconfs.py is the author's
+    # own conformer pipeline, kept for reference next to ours.
+    ln -sf /root/pharmit-code/scripts /usr/local/share/pharmit-scripts
+
+%environment
+    export PATH=/usr/local/bin:$PATH
+
+%runscript
+    exec /usr/local/bin/pharmitserver "$@"
+
+%labels
+    Author dkoes (pharmit); recipe by the smh project
+    Image dkoes/pharmit:latest
+    ImagePushed 2016-03-10
+    Binary /root/pharmit-code/src/Release/pharmitserver
+
+%help
+    pharmitserver -cmd {pharma, dbcreate, dbcreateserverdir, dbsearch, server}
+
+    Key options (verified against the binary's own option table):
+      -in            input file(s)
+      -out           output file(s)
+      -dbdir         database directory(s)
+      -pharmaspec    pharmacophore specification
+      -max-rmsd      maximum allowed RMSD; default max allowed by query
+      -reduceconfs   return at most n conformations for each molecule
+      -max-orient    return at most n orientations of each conformation
+      -max-hits      return at most n results
+      -sort-rmsd     sort results by RMSD
+      -extra-info    output additional molecular properties (slower)
+      -nthreads      utilize n threads; default 1
+      -receptor      receptor file for interaction pharmacophores
+
+    dbcreate does NOT generate conformers: it reads the conformers already in
+    the input SDF (see pharmerdb.cpp, which iterates mol.NumConformers()).
+    Use src/pharm_conformers.py first.
+
+    An SDF written by dbsearch carries the match quality as an SD property
+    named `rmsd` -- or `sim` for a shape query, where higher is better. The
+    bulk SDF is written in database order, NOT sorted, so rank on the
+    property and never on file order.

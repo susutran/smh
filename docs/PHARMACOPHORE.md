@@ -10,16 +10,42 @@ Scripts: `src/pharm_library.py`, `src/pharm_query.py`, `src/pharm_hits.py`,
 
 ---
 
-## 1. Decision: hosted pharmit, not a local build
+## 1. Decision: run pharmit locally from the author's container
 
-**Do not build `pharmitserver` from source.** Its README wants apt packages
-(`liblemon-dev`, `libann-dev`, `bmagic`, `libcgicc-dev`, `libboost-all-dev`,
-`fcgi2`) plus OpenBabel and smina built from source, against a CMake setup
-that expects an Ubuntu layout. On a cluster with no root that is days of
-work, with a real chance of never linking, and it is not the project.
+**Revised 2026-12-06, after susu asked whether pharmit could be set up the
+way GNINA is.** It can, and that is now the primary path. An earlier version
+of this document recommended the hosted server on the grounds that a source
+build was impractical; the source build is indeed impractical, but a source
+build was never necessary.
 
-The hosted server at <https://pharmit.csb.pitt.edu> takes **user-uploaded
-libraries**, which is the fact that makes this cheap. From its help page:
+`dkoes/pharmit:latest` exists on Docker Hub (986 pulls), pushed by pharmit's
+author. I pulled it and checked its contents:
+
+- a linked binary at `/root/pharmit-code/src/Release/pharmitserver`, 83 MB,
+  ELF 64-bit x86-64, not stripped;
+- every shared library it needs is inside the image — boost 1.54,
+  `libopenbabel.so.4`, `libjsoncpp.so.0`, `libann.so.0`, `libfcgi.so.0`,
+  `libcgicc.so.5`, `libtcmalloc_minimal.so.4`;
+- the full pharmit source tree, which is how several questions below got
+  answered instead of guessed.
+
+So `containers/pharmit.def` is three lines of substance: bootstrap from that
+image, symlink the binary onto `PATH`. Same shape as `gnina.sif`, built with
+`apptainer build --ignore-fakeroot-command`, no root and nothing compiled.
+
+**The caveat, which is real:** the image was pushed 2016-03-10 on an Ubuntu
+14.04 base. The binary runs because it is self-contained, but it is a decade
+older than the hosted server. Build the database and search it with the same
+binary and the two are consistent; do not mix a hit list from the container
+with one from the hosted server and call them the same method. `%post` is a
+symlink and nothing else on purpose — 14.04's apt repositories are gone, so
+any `apt-get` in the recipe would fail the build.
+
+### The hosted server, now the fallback
+
+Still worth knowing, and still the faster way to *build* a query
+interactively. <https://pharmit.csb.pitt.edu> takes **user-uploaded
+libraries**. From its help page:
 
 - library formats: SMILES or SDF, upload capped at 200 MB (gzip it);
 - a **SMILES** library has its conformers generated server side — so the
@@ -33,13 +59,14 @@ libraries**, which is the fact that makes this cheap. From its help page:
 - results carry an **RMSD to the query** per hit and are sortable by it, and
   "Save" downloads one SDF of all returned structures.
 
-So: **susu needs a free pharmit account** (one private database), and the
-screen is driven through the web UI. That is manual, which is the cost of
-this choice. Provenance is recovered by committing three files per target:
-the uploaded library's `manifest.json` (with its sha256), the saved session
-JSON (the query), and the downloaded hits SDF.
+Using it as the screen needs a free account (guests get no private database)
+and is driven by hand through the UI. With the container working, **no
+account is needed**: the only reason to open the site is to build the query
+interactively against the template complex and save the session JSON, and
+even that can be skipped if the query is written by hand, since the JSON
+schema is now known (section 5).
 
-### Fallback: align-it
+### Second fallback: align-it
 
 `align-it` (the Silicos-it Pharao tool) is on bioconda, so
 `conda create -n alignit -c conda-forge -c bioconda align_it` installs it
@@ -63,23 +90,27 @@ Everything downstream of the screen is shared: both paths end at
 litpcba.py prepare
    └── data/litpcba/prepared/<TARGET>/screen.smi   (sid, SMILES, label)
          │
-         ├── P1   pharm_library.py                  -> library.smi.gz
-         │          upload as a PRIVATE pharmit library
-         │
-         ├── P1b  pharm_conformers.py               -> *_confs.sdf
-         │          (align-it path only)
+         ├── P1   pharm_conformers.py               -> *_confs.sdf
+         │          REQUIRED. pharmit's dbcreate does not generate
+         │          conformers; it reads the ones in the SDF.
          │
          ├── P2   pharm_query.py features            -> features.csv
-         │          choose query points; build them in pharmit's UI;
-         │          Save session -> data/pharm/<TARGET>/query.json
+         │          choose the query points on interaction grounds;
+         │          build them in pharmit's UI, Save session
+         │          -> data/pharm/<TARGET>/query.json
          │        pharm_query.py describe query.json  (records what was run)
          │
-         ├── P2b  pharm_screen.sbatch                -> *_alignit_scores.tab
-         │          (align-it path only)
+         ├── P3   pharmit_dbcreate.sbatch            -> out/pharm/db_<TARGET>/
+         │        pharmit_dbsearch.sbatch            -> *_pharmit_hits.sdf
          │
-         └── P3   pharm_hits.py                      -> out/pharm_hits_<TARGET>.csv
+         └── P4   pharm_hits.py                      -> out/pharm_hits_<TARGET>.csv
                     │
                     └── 6evaluate.py --pharm ...
+
+fallback paths, same P1 conformers and the same P4 adapter:
+   hosted pharmit   pharm_library.py -> library.smi.gz -> upload, screen in
+                    the UI, download the hits SDF
+   align-it         pharm_screen.sbatch -> *_alignit_scores.tab
 ```
 
 `6evaluate.sbatch` already looks for `out/pharm_hits_<TARGET>.csv`, so P3's
@@ -179,46 +210,62 @@ that one query did badly.
 
 ---
 
-## 5. Everything I guessed
+## 5. What the container settled, and what is still a guess
 
-Each of these is marked in the code at the place it matters.
+Pulling the image meant reading pharmit's own source, which turned three of
+the original guesses into facts.
 
-1. **The SD property pharmit writes the query RMSD into.** Undocumented.
-   `pharm_hits.py --list-props` prints the properties on the first record of
-   the downloaded SDF; pass the right one to `--rmsd-prop`. If there is none,
-   `--rank-from-order` uses file order, which is a valid ranking *only* if
-   the results were sorted by RMSD before saving.
-2. **The pharmit session JSON schema.** `pharm_query.py describe` assumes a
-   top-level `points` list whose entries have `name`, `x`, `y`, `z`, `radius`
-   and `enabled`. It reads defensively, prints any key it does not recognise,
-   and tells you what the top-level keys actually were if the guess is wrong.
-3. **Whether pharmit's hit names survive the round trip.** The library is
-   uploaded as `<SMILES>\t<sid>`, so hits should come back titled with the
+**Settled:**
+
+1. **The SD property is `rmsd`** — or `sim` for a shape query, where *higher*
+   is better. From `PharmerQuery.cpp`, `outputMols`:
+   `const char* dataname = "rmsd"; if (params.isshape) dataname = "sim";`.
+   `pharm_hits.py` detects both and sets the direction accordingly; getting
+   that direction backwards would invert the entire screen, so it is a table
+   in the code and a fixture test, not a flag.
+2. **The bulk SDF is NOT sorted.** `outputMols` is commented "write out all
+   results in sdf format - NOT sorted" and sorts by database location. So
+   `--rank-from-order` is wrong for a local `dbsearch` run and is valid only
+   for an SDF saved from the web UI with the sidebar sorted. It now warns.
+3. **The session JSON schema** is a top-level `points` list whose entries
+   carry `name` (the feature type), `x`, `y`, `z`, `radius`, `enabled`,
+   `vector_on`, `svector`, `minsize`, `maxsize` — exactly what
+   `pharm_query.py describe` assumed, confirmed in `pharmarec.cpp` around
+   line 300. One oddity worth knowing: the optional/not-present handling
+   reads `jpnt["required"]` after testing `isMember("requirement")`, so
+   per-point requirement flags probably do not take effect in this build.
+   Keep every query point required.
+4. **`dbcreate` does not generate conformers.** It iterates
+   `mol.NumConformers()` over the input SDF (`pharmerdb.cpp`). So
+   `pharm_conformers.py` is on the primary path, not just the align-it
+   fallback. `-reduceconfs` only trims; it never adds.
+
+**Still guesses:**
+
+5. **Whether hit names survive the round trip.** Conformers are written with
+   the ligand id as the title, so hits should come back titled with the
    LIT-PCBA SID. `pharm_hits.py --labels` checks every returned id against
-   the screening set and warns if any is unknown; `--id-regex` strips a
-   suffix if pharmit appends a conformer index.
-4. **The `.phar` per-line column layout** beyond `CODE x y z`. Not verifiable
+   the screening set and warns; `--id-regex` strips a suffix if one appears.
+6. **The `.phar` per-line column layout** beyond `CODE x y z`. Not verifiable
    from any source I could read. `pharm_query.py prune` therefore never
    writes a line it did not read: let align-it generate the reference
    `.phar` from the template ligand (`align-it --reference lig.sdf
    --pharmacophore ref.phar`), then prune whole lines out of it.
-5. **The align-it binary name and whether the bioconda build runs on the
+7. **The align-it binary name and whether the bioconda build runs on the
    cluster's glibc.** `pharm_screen.sbatch` fails with an explicit message
    rather than guessing; set `SMH_ALIGNIT` to the path.
-6. **Conformers per molecule for the align-it path.** 20, pruned at 0.5 Å
-   RMS, is a working default, not a measured one. Run the `--limit 100`
-   timing job before committing to an array.
-7. **How big the private pharmit database gets.** 10k ligands at pharmit's
-   own conformer settings against a 1,000,000 conformer cap should fit with
-   room, but the cap is per account and shared across targets. Check the
-   number pharmit reports after the first upload before uploading a second
-   target.
+8. **Conformers per molecule.** 20, pruned at 0.5 Å RMS, is a working
+   default, not a measured one. Run the `--limit 100` timing job before
+   committing to an array — and note this number now drives both the database
+   size and the screen cost.
+9. **Whether a 2016 binary and today's hosted server agree.** Feature
+   definitions may have drifted. Not a problem as long as one of them is used
+   throughout, which is why the container is the primary path.
 
-## 6. One wiring change still needed
+## 6. Wiring
 
-`sbatch/6evaluate.sbatch` line 67 is a TODO: it passes `--pharm` but not
-`--pharm-score-col`, so a ranked hits file would be evaluated as an unranked
-set. The fix is to read the score column off the hits CSV header
-(`rmsd`/`order_rank` → direction `lower`, `tanimoto` → `higher`, absent →
-unranked) instead of hardcoding one. I have not applied it, because it edits
-an existing pipeline stage and susu may be restructuring the pipeline.
+`sbatch/6evaluate.sbatch` now reads the score column off the hits CSV header
+(`rmsd`/`order_rank` → direction `lower`, `sim`/`tanimoto` → `higher`, a
+single-column file → unranked set) instead of hardcoding one, so a ranked
+hits file is no longer silently scored as a set. Applied at susu's go-ahead,
+2026-12-06.

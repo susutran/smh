@@ -66,6 +66,17 @@ def build(out: Path):
         writer.write(mol)
     writer.close()
 
+    # The same, but a shape query: the property is `sim`, higher is better.
+    shape_sdf = out / "shape_hits.sdf"
+    writer = Chem.SDWriter(str(shape_sdf))
+    for sid, sim in [("A2", 0.62), ("A4", 0.91)]:
+        mol = Chem.AddHs(Chem.MolFromSmiles(dict(SMILES)[sid]))
+        AllChem.EmbedMolecule(mol, randomSeed=11)
+        mol.SetProp("_Name", sid)
+        mol.SetProp("sim", f"{sim}")
+        writer.write(mol)
+    writer.close()
+
     # An align-it-shaped scores file: 11 tab-separated columns, no header.
     scores_tab = out / "alignit_scores.tab"
     with open(scores_tab, "w") as fh:
@@ -95,9 +106,16 @@ def main():
     run(SRC / "pharm_hits.py", "--from", "pharmit", hits_sdf,
         "--target", "FIXTURE", "-o", out / "unused.csv", "--list-props")
 
+    # No --rmsd-prop: `rmsd` must be detected on its own.
     run(SRC / "pharm_hits.py", "--from", "pharmit", hits_sdf,
-        "--target", "FIXTURE", "--rmsd-prop", "rmsd", "--labels", labels,
+        "--target", "FIXTURE", "--labels", labels,
         "-o", out / "pharm_hits_pharmit.csv")
+
+    # A shape query writes `sim` instead, and higher is better. Getting the
+    # direction wrong here would invert the whole screen, so it is tested.
+    run(SRC / "pharm_hits.py", "--from", "pharmit", out / "shape_hits.sdf",
+        "--target", "FIXTURE", "--labels", labels,
+        "-o", out / "pharm_hits_shape.csv")
 
     run(SRC / "pharm_hits.py", "--from", "align-it", scores_tab,
         "--target", "FIXTURE", "--labels", labels,
@@ -109,11 +127,17 @@ def main():
         "-o", out / "should_not_exist.csv", expect_fail=True)
 
     for name, expect in (("pharm_hits_pharmit.csv", "rmsd"),
+                         ("pharm_hits_shape.csv", "sim"),
                          ("pharm_hits_alignit.csv", "tanimoto")):
-        header = (out / name).read_text().splitlines()[0]
-        if header != f"ligand_id,{expect}":
-            sys.exit(f"FAILED: {name} header is {header!r}, expected "
+        lines = (out / name).read_text().splitlines()
+        if lines[0] != f"ligand_id,{expect}":
+            sys.exit(f"FAILED: {name} header is {lines[0]!r}, expected "
                      f"'ligand_id,{expect}'")
+
+    # `sim` is higher-is-better, so the best hit must come first.
+    shape = (out / "pharm_hits_shape.csv").read_text().splitlines()
+    if shape[1].split(",")[0] != "A4":
+        sys.exit(f"FAILED: shape hits are not sorted best-first: {shape[1:]}")
 
     print(f"\npharmacophore fixture OK -> {out}")
     print("Both hits files are ready for:\n"

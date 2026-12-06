@@ -35,13 +35,15 @@ set, and only recall / precision / EF_screen get reported. That is the honest
 reading of a set, and PREREG.md item 4 is resolved by whichever of the two
 happens here, not by a choice made afterwards.
 
-GUESS -- confirm on the first real download: the SD property pharmit writes
-the query RMSD into is not documented. Run with --list-props to print the
-properties on the first record and then pass --rmsd-prop. If pharmit turns
-out to write no RMSD at all, pass --rank-from-order: the downloaded SDF is in
-the sidebar's sort order, so sorting by RMSD before saving makes file order a
-valid ranking (ranks, not RMSDs, so the column is named `order_rank` and is
-ranked with direction `lower`).
+The SD property carrying match quality is `rmsd`, or `sim` for a shape query
+where higher is better. No longer a guess: it is read off the source bundled
+in dkoes/pharmit:latest (PharmerQuery.cpp, outputMols). Both are detected
+automatically; --rmsd-prop overrides, and --list-props prints what is
+actually on the first record.
+
+--rank-from-order is a last resort and is almost certainly wrong for a local
+run: dbsearch writes its bulk SDF in database order, not sorted. It is valid
+only for an SDF saved from the web UI with the sidebar sorted by RMSD.
 """
 
 import argparse
@@ -54,6 +56,15 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 SCHEMA = "smh/pharm_hits/1"
+
+# The SD property pharmit writes match quality into, and which way is better.
+# Verified against the source bundled in dkoes/pharmit:latest
+# (PharmerQuery.cpp outputMols: `const char* dataname = "rmsd"; if
+# (params.isshape) dataname = "sim";`). A shape query scores by similarity,
+# so `sim` is higher-is-better and `rmsd` is lower-is-better; getting that
+# backwards would inverse the whole screen, which is why it is a table and
+# not a flag.
+PHARMIT_PROPS = {"rmsd": "lower", "sim": "higher"}
 
 # align-it --scores is 11 tab-separated columns with no header.
 ALIGNIT_COLS = [
@@ -78,7 +89,9 @@ def parse_args():
                         "recommended: it is the only check that ids round "
                         "tripped through the screen.")
     p.add_argument("--rmsd-prop", default=None,
-                   help="pharmit: SD property holding the query RMSD")
+                   help="pharmit: SD property holding the match quality. "
+                        "Left off, `rmsd` and `sim` are detected on the "
+                        "first record, which covers every pharmit output.")
     p.add_argument("--list-props", action="store_true",
                    help="pharmit: print the SD properties on the first "
                         "record and exit")
@@ -157,6 +170,8 @@ def read_pharmit(path, args):
                                          removeHs=False)
     rows, n_records, bad_name, no_prop = [], 0, 0, 0
     first_props = None
+    prop = args.rmsd_prop
+    direction = PHARMIT_PROPS.get(prop, "lower") if prop else None
     for mol in supplier:
         n_records += 1
         if mol is None:
@@ -171,16 +186,23 @@ def read_pharmit(path, args):
                 for p in first_props:
                     print(f"  {p} = {mol.GetProp(p)!r}")
                 sys.exit(0)
+            if prop is None:
+                for cand, cand_dir in PHARMIT_PROPS.items():
+                    if cand in first_props:
+                        prop, direction = cand, cand_dir
+                        print(f"  detected score property {cand!r} "
+                              f"({cand_dir} is better)")
+                        break
         name = (mol.GetProp("_Name") if mol.HasProp("_Name") else "").strip()
         lid = apply_regex(name, args.id_regex) if name else None
         if not lid:
             bad_name += 1
             continue
         score = None
-        if args.rmsd_prop:
-            if mol.HasProp(args.rmsd_prop):
+        if prop:
+            if mol.HasProp(prop):
                 try:
-                    score = float(mol.GetProp(args.rmsd_prop))
+                    score = float(mol.GetProp(prop))
                 except ValueError:
                     no_prop += 1
             else:
@@ -192,16 +214,23 @@ def read_pharmit(path, args):
     if bad_name:
         print(f"WARNING: {bad_name} record(s) had no usable name and were "
               "dropped")
-    if args.rmsd_prop and no_prop:
-        sys.exit(f"Error: {no_prop} record(s) lack a numeric "
-                 f"{args.rmsd_prop!r}. Properties on the first record: "
-                 f"{first_props}. Re-run with --list-props.")
+    if prop and no_prop:
+        sys.exit(f"Error: {no_prop} record(s) lack a numeric {prop!r}. "
+                 f"Properties on the first record: {first_props}. "
+                 "Re-run with --list-props.")
 
-    if args.rmsd_prop:
-        return rows, "rmsd", "lower", n_records
+    if prop:
+        return rows, prop, direction, n_records
     if args.rank_from_order:
+        print("WARNING: ranking by file order. `pharmitserver -cmd dbsearch`"
+              " writes its bulk SDF in DATABASE order, not sorted "
+              "(PharmerQuery.cpp outputMols), so this is valid only for an "
+              "SDF saved from the web UI with the sidebar sorted by RMSD. "
+              "If the file came from dbsearch, stop and use the score "
+              "property instead.")
         ranked = [(lid, float(i + 1)) for i, (lid, _) in enumerate(rows)]
         return ranked, "order_rank", "lower", n_records
+    print(f"NOTE: no score property found (first record has: {first_props}).")
     return [(lid, None) for lid, _ in rows], None, None, n_records
 
 
