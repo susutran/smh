@@ -90,6 +90,51 @@ PY
             [[ -s "$d/$f.sdf" ]] && echo "  $f.sdf: $(sdf_count "$d/$f.sdf") poses"
         done
 
+        # Does screen.sdf cover the whole labelled set? A short file is either a
+        # stage-1 job still writing or embed failures, and both change what is
+        # docked -- silently, because the array splits whatever file it finds.
+        if [[ -s "$d/screen.sdf" && -s "$d/labels.csv" ]]; then
+            SMH_N3D="$(sdf_count "$d/screen.sdf")" python3 - "$d/labels.csv" \
+                "$d/screen.failed.txt" <<'COVERAGE'
+import csv, os, sys
+text = open(sys.argv[1]).read().splitlines()
+delim = "\t" if "\t" in text[0] else ","
+lab = {}
+for r in csv.DictReader(text, delimiter=delim):
+    k = r.get("sid") or r.get("ligand_id") or r.get("id")
+    if k:
+        lab[k] = str(r.get("label", "")).strip()
+n_lab, n_3d = len(lab), int(os.environ["SMH_N3D"])
+if not n_lab:
+    print("  coverage:  labels.csv has no usable id column")
+elif n_3d >= n_lab:
+    print(f"  coverage:  screen.sdf covers all {n_lab} labelled ligands")
+else:
+    short = n_lab - n_3d
+    print(f"  coverage:  screen.sdf has {n_3d} of {n_lab} labelled ligands"
+          f" -- SHORT BY {short}")
+    try:
+        rows = list(csv.DictReader(open(sys.argv[2]), delimiter="\t"))
+    except OSError:
+        print("             no screen.failed.txt, so stage 1 is probably still"
+              " writing -- do NOT split or dock this file yet")
+    else:
+        reasons = {}
+        for r in rows:
+            reasons[r.get("reason", "?")] = reasons.get(r.get("reason", "?"), 0) + 1
+        act = [r for r in rows if lab.get(r.get("id", "")) == "1"]
+        print(f"             {len(rows)} logged failures ("
+              + ", ".join(f"{v} {k}" for k, v in sorted(reasons.items()))
+              + f"), {len(act)} of them ACTIVE")
+        for r in rows[:10]:
+            cls = "ACTIVE" if lab.get(r.get("id", "")) == "1" else "inactive"
+            print(f"             {r.get('id')}  {r.get('reason')}  {cls}")
+        if len(rows) != short:
+            print(f"             WARNING: {len(rows)} failures logged but {short}"
+                  " missing -- stage 1 is probably still writing")
+COVERAGE
+        fi
+
         # Redock gate.
         if [[ -s "$d/redock_rmsd.csv" ]]; then
             python3 - "$d/redock_rmsd.csv" <<'PY'
