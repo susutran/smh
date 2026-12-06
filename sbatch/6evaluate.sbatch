@@ -64,7 +64,27 @@ echo "--- stage 6: metrics ---"
 PHARM_ARGS=()
 if [[ -f "$PHARM" ]]; then
     PHARM_ARGS=(--pharm "$PHARM")
-    # add --pharm-score-col rmsd here once the pharmit output format is known
+    # src/pharm_hits.py writes `ligand_id` plus at most one score column, and
+    # names it after the score it found. Read it off the header rather than
+    # hardcoding one, so an unranked hit set stays unranked instead of being
+    # scored by a column that is not there.
+    # Field 2 only if there is one: a one-column file is an unranked hit set,
+    # and `cut -f2` would hand back `ligand_id` and look like a score column.
+    PHARM_SCORE="$(head -1 "$PHARM" | tr -d '\r' \
+                   | awk -F, 'NF>1 {print $2}')"
+    case "$PHARM_SCORE" in
+        rmsd|order_rank)
+            PHARM_ARGS+=(--pharm-score-col "$PHARM_SCORE"
+                         --pharm-score-direction lower) ;;
+        sim|tanimoto|tversky_ref|tversky_db)
+            PHARM_ARGS+=(--pharm-score-col "$PHARM_SCORE"
+                         --pharm-score-direction higher) ;;
+        "")
+            echo "(pharm hits carry no score: evaluated as an unranked set)" ;;
+        *)
+            echo "WARNING: unrecognised pharm score column '$PHARM_SCORE';" \
+                 "evaluating the hits as an unranked set" ;;
+    esac
 else
     echo "(no $PHARM -- docking scores only)"
 fi

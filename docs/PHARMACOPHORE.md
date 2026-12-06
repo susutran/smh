@@ -1,0 +1,271 @@
+# The pharmacophore screening stage
+
+How the pharmacophore arm of the benchmark is built, what was decided and
+why, and every point where I guessed. Written 2026-12-06, before any
+LIT-PCBA data was downloaded and before any enrichment number existed.
+
+Scripts: `src/pharm_library.py`, `src/pharm_query.py`, `src/pharm_hits.py`,
+`src/pharm_conformers.py`. Jobs: `sbatch/pharm_conformers.sbatch`,
+`sbatch/pharm_screen.sbatch`.
+
+---
+
+## 1. Decision: run pharmit locally from the author's container
+
+**Revised 2026-12-06, after susu asked whether pharmit could be set up the
+way GNINA is.** It can, and that is now the primary path. An earlier version
+of this document recommended the hosted server on the grounds that a source
+build was impractical; the source build is indeed impractical, but a source
+build was never necessary.
+
+`dkoes/pharmit:latest` exists on Docker Hub (986 pulls), pushed by pharmit's
+author. I pulled it and checked its contents:
+
+- a linked binary at `/root/pharmit-code/src/Release/pharmitserver`, 83 MB,
+  ELF 64-bit x86-64, not stripped;
+- every shared library it needs is inside the image — boost 1.54,
+  `libopenbabel.so.4`, `libjsoncpp.so.0`, `libann.so.0`, `libfcgi.so.0`,
+  `libcgicc.so.5`, `libtcmalloc_minimal.so.4`;
+- the full pharmit source tree, which is how several questions below got
+  answered instead of guessed.
+
+So `containers/pharmit.def` is three lines of substance: bootstrap from that
+image, symlink the binary onto `PATH`. Same shape as `gnina.sif`, built with
+`apptainer build --ignore-fakeroot-command`, no root and nothing compiled.
+
+**The caveat, which is real:** the image was pushed 2016-03-10 on an Ubuntu
+14.04 base. The binary runs because it is self-contained, but it is a decade
+older than the hosted server. Build the database and search it with the same
+binary and the two are consistent; do not mix a hit list from the container
+with one from the hosted server and call them the same method. `%post` is a
+symlink and nothing else on purpose — 14.04's apt repositories are gone, so
+any `apt-get` in the recipe would fail the build.
+
+### The hosted server, now the fallback
+
+Still worth knowing, and still the faster way to *build* a query
+interactively. <https://pharmit.csb.pitt.edu> takes **user-uploaded
+libraries**. From its help page:
+
+- library formats: SMILES or SDF, upload capped at 200 MB (gzip it);
+- a **SMILES** library has its conformers generated server side — so the
+  local conformer stage is not needed on this path;
+- an SDF library is used *as given*, so it would need conformers from us;
+- **guest accounts cannot create private databases** and public ones are
+  capped at 10,000 conformers, which is far too small. A free account gets
+  one private database of up to 1,000,000 conformers;
+- a query built from a ligand **plus** a receptor is filtered by pharmit to
+  the features that actually contact the protein;
+- results carry an **RMSD to the query** per hit and are sortable by it, and
+  "Save" downloads one SDF of all returned structures.
+
+Using it as the screen needs a free account (guests get no private database)
+and is driven by hand through the UI. With the container working, **no
+account is needed**: the only reason to open the site is to build the query
+interactively against the template complex and save the session JSON, and
+even that can be skipped if the query is written by hand, since the JSON
+schema is now known (section 5).
+
+### Second fallback: align-it
+
+`align-it` (the Silicos-it Pharao tool) is on bioconda, so
+`conda create -n alignit -c conda-forge -c bioconda align_it` installs it
+into `$HOME` with no root. It is a different method — Gaussian overlap of
+pharmacophore point sets, scored by Tanimoto, not feature matching inside
+tolerance spheres — so it is not a stand-in for pharmit's numbers. It is
+useful for two things: a scripted, rerunnable screen if pharmit's UI becomes
+the bottleneck, and a second pharmacophore method, which makes "the
+pharmacophore arm did X" a claim about pharmacophores rather than about one
+program. It needs a multi-conformer library, hence
+`src/pharm_conformers.py`.
+
+Everything downstream of the screen is shared: both paths end at
+`src/pharm_hits.py`, which writes the one file `6evaluate.py` reads.
+
+---
+
+## 2. The pipeline
+
+```
+litpcba.py prepare
+   └── data/litpcba/prepared/<TARGET>/screen.smi   (sid, SMILES, label)
+         │
+         ├── P1   pharm_conformers.py               -> *_confs.sdf
+         │          REQUIRED. pharmit's dbcreate does not generate
+         │          conformers; it reads the ones in the SDF.
+         │
+         ├── P2   pharm_query.py features            -> features.csv
+         │          choose the query points on interaction grounds;
+         │          build them in pharmit's UI, Save session
+         │          -> data/pharm/<TARGET>/query.json
+         │        pharm_query.py describe query.json  (records what was run)
+         │
+         ├── P3   pharmit_dbcreate.sbatch            -> out/pharm/db_<TARGET>/
+         │        pharmit_dbsearch.sbatch            -> *_pharmit_hits.sdf
+         │
+         └── P4   pharm_hits.py                      -> out/pharm_hits_<TARGET>.csv
+                    │
+                    └── 6evaluate.py --pharm ...
+
+fallback paths, same P1 conformers and the same P4 adapter:
+   hosted pharmit   pharm_library.py -> library.smi.gz -> upload, screen in
+                    the UI, download the hits SDF
+   align-it         pharm_screen.sbatch -> *_alignit_scores.tab
+```
+
+`6evaluate.sbatch` already looks for `out/pharm_hits_<TARGET>.csv`, so P3's
+output lands exactly where the evaluation stage expects it.
+
+---
+
+## 3. How the output joins the `scores.csv` contract
+
+`6evaluate.py --pharm` wants a CSV with a `ligand_id` column and, optionally,
+one column to rank by. `pharm_hits.py` writes exactly that, **one row per
+ligand** (not per pose or conformer — a screen returns many orientations of
+the same molecule, and the molecule's score is its best one).
+
+| path | score column | direction |
+|---|---|---|
+| pharmit, RMSD property found | `rmsd` | lower is better |
+| pharmit, no RMSD property, results saved in RMSD order | `order_rank` | lower |
+| align-it | `tanimoto` | higher |
+| bare id list | none | unranked set |
+
+This resolves **PREREG.md open item 4** by observation rather than by a
+choice made after seeing results: if a score is there, the screen is ranked
+and gets AUC/EF/BEDROC like any other method; if it is not, `6evaluate.py`
+reports only recall / precision / EF_screen and the faked metrics are simply
+absent.
+
+One thing to be explicit about in the write-up: a pharmacophore ranking is
+not a ranking of the library. It is *hits ranked by match quality, then every
+non-hit tied at the bottom*. `6evaluate.py` does this correctly — missing
+scores go to a floor below the worst hit, and every metric is tie-aware — but
+it means the pharmacophore AUC is dominated by how many actives are in the
+hit set, not by their order within it. EF 1% (the pre-registered primary
+metric) is the comparison that survives this; AUC for the pharmacophore arm
+should be read as a courtesy number.
+
+The prefilter arm needs no extra docking. `enrich.prefilter_rank` masks the
+existing docking scores by the hit set, so `pharm+vina`, `pharm+cnnscore` and
+the rest come out of the files we already have.
+
+---
+
+## 4. Decision: how the query is defined
+
+**One query per target, built from the same structure the docking box was
+built on, before any enrichment number is looked at.**
+
+**Decided by susu, 2026-12-06: one co-crystal ligand, fixed up front.** Not a
+consensus over several antagonist structures, and not revised after a first
+screen. So the four-step rule below is now binding, and if the query is ever
+changed the write-up reports both versions and which came first.
+
+The second clause matters more than it looks. PREREG.md deliberately leaves
+the pharmacophore definition unregistered, on the grounds that it is a
+method-development choice. That is defensible, but it leaves the
+pharmacophore arm with one continuous free parameter — which features, which
+radii — that can be turned until the enrichment looks like whatever we want.
+If the query is chosen after seeing EF, the pharmacophore result is
+unfalsifiable and the honest write-up has to say so. So the rule is:
+
+1. Run `pharm_query.py features` on the template complex. It lists every
+   RDKit pharmacophore feature of the bound ligand with its distance to the
+   nearest receptor heavy atom and to the nearest receptor N/O/S.
+2. Pick the query points from that table on **interaction** grounds — the
+   features making the contacts the medicinal chemistry of the target is
+   known for — and write the choice and the reason into this file.
+3. Build those points in pharmit's UI, save the session JSON into
+   `data/pharm/<TARGET>/query.json`, commit it, and run
+   `pharm_query.py describe` on it so the committed query is human-readable.
+4. Screen once. If the query is later changed, the write-up reports both the
+   original and the revision, and says which came first.
+
+Two substantive points that follow:
+
+**The template must be the LIT-PCBA-supplied structure, not 1XP1.** The
+redock sanity check used 1XP1 and passed at 0.73 Å, which establishes that
+the docking setup works — it does not establish that 1XP1 is the right
+conformation for `ESR1_ant`. A pharmacophore query is far less forgiving
+about this than docking is: it is a set of fixed points in the receptor's
+frame, and an agonist-bound helix-12 conformation gives a genuinely different
+query from an antagonist-bound one. The query and the docking box must come
+from the *same* structure, or the two arms are not measuring the same site
+and the comparison is meaningless. LIT-PCBA ships a protein and co-crystal
+ligand per target (`litpcba.py` already records them as `structure_files`);
+use those.
+
+**Expect the pharmacophore arm to lose, and say so in advance.** A query
+derived from one co-crystal ligand encodes one binding mode of one chemotype.
+LIT-PCBA actives are a diverse confirmatory-screen set, so most of them will
+not satisfy it, and recall will be low while precision may be high. That is a
+real and reportable result — "a single-structure pharmacophore buys you a
+small, clean hit set; docking buys you a ranked whole library" — but only if
+it is predicted beforehand rather than explained afterwards. The alternative
+design, a consensus query over several known antagonist co-crystals, is a
+different experiment; if we want it, it must be decided now, not after seeing
+that one query did badly.
+
+---
+
+## 5. What the container settled, and what is still a guess
+
+Pulling the image meant reading pharmit's own source, which turned three of
+the original guesses into facts.
+
+**Settled:**
+
+1. **The SD property is `rmsd`** — or `sim` for a shape query, where *higher*
+   is better. From `PharmerQuery.cpp`, `outputMols`:
+   `const char* dataname = "rmsd"; if (params.isshape) dataname = "sim";`.
+   `pharm_hits.py` detects both and sets the direction accordingly; getting
+   that direction backwards would invert the entire screen, so it is a table
+   in the code and a fixture test, not a flag.
+2. **The bulk SDF is NOT sorted.** `outputMols` is commented "write out all
+   results in sdf format - NOT sorted" and sorts by database location. So
+   `--rank-from-order` is wrong for a local `dbsearch` run and is valid only
+   for an SDF saved from the web UI with the sidebar sorted. It now warns.
+3. **The session JSON schema** is a top-level `points` list whose entries
+   carry `name` (the feature type), `x`, `y`, `z`, `radius`, `enabled`,
+   `vector_on`, `svector`, `minsize`, `maxsize` — exactly what
+   `pharm_query.py describe` assumed, confirmed in `pharmarec.cpp` around
+   line 300. One oddity worth knowing: the optional/not-present handling
+   reads `jpnt["required"]` after testing `isMember("requirement")`, so
+   per-point requirement flags probably do not take effect in this build.
+   Keep every query point required.
+4. **`dbcreate` does not generate conformers.** It iterates
+   `mol.NumConformers()` over the input SDF (`pharmerdb.cpp`). So
+   `pharm_conformers.py` is on the primary path, not just the align-it
+   fallback. `-reduceconfs` only trims; it never adds.
+
+**Still guesses:**
+
+5. **Whether hit names survive the round trip.** Conformers are written with
+   the ligand id as the title, so hits should come back titled with the
+   LIT-PCBA SID. `pharm_hits.py --labels` checks every returned id against
+   the screening set and warns; `--id-regex` strips a suffix if one appears.
+6. **The `.phar` per-line column layout** beyond `CODE x y z`. Not verifiable
+   from any source I could read. `pharm_query.py prune` therefore never
+   writes a line it did not read: let align-it generate the reference
+   `.phar` from the template ligand (`align-it --reference lig.sdf
+   --pharmacophore ref.phar`), then prune whole lines out of it.
+7. **The align-it binary name and whether the bioconda build runs on the
+   cluster's glibc.** `pharm_screen.sbatch` fails with an explicit message
+   rather than guessing; set `SMH_ALIGNIT` to the path.
+8. **Conformers per molecule.** 20, pruned at 0.5 Å RMS, is a working
+   default, not a measured one. Run the `--limit 100` timing job before
+   committing to an array — and note this number now drives both the database
+   size and the screen cost.
+9. **Whether a 2016 binary and today's hosted server agree.** Feature
+   definitions may have drifted. Not a problem as long as one of them is used
+   throughout, which is why the container is the primary path.
+
+## 6. Wiring
+
+`sbatch/6evaluate.sbatch` now reads the score column off the hits CSV header
+(`rmsd`/`order_rank` → direction `lower`, `sim`/`tanimoto` → `higher`, a
+single-column file → unranked set) instead of hardcoding one, so a ranked
+hits file is no longer silently scored as a set. Applied at susu's go-ahead,
+2026-12-06.
