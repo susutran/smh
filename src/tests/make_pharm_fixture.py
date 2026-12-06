@@ -66,6 +66,16 @@ def build(out: Path):
         writer.write(mol)
     writer.close()
 
+    # One molecule on its own, for the feature/reference checks: `features`
+    # reads a single template, not a library.
+    one = out / "one.sdf"
+    mol = Chem.AddHs(Chem.MolFromSmiles(SMILES[0][1]))
+    AllChem.EmbedMolecule(mol, randomSeed=7)
+    mol.SetProp("_Name", SMILES[0][0])
+    writer = Chem.SDWriter(str(one))
+    writer.write(mol)
+    writer.close()
+
     # The same, but a shape query: the property is `sim`, higher is better.
     shape_sdf = out / "shape_hits.sdf"
     writer = Chem.SDWriter(str(shape_sdf))
@@ -99,8 +109,24 @@ def main():
     run(SRC / "pharm_conformers.py", screen, "--num-confs", "3",
         "-o", out / "confs.sdf")
 
+    # The bond-order check is mandatory: a mis-kekulized template silently
+    # gives wrong aromatic features, so `features` refuses without a
+    # reference.
     run(SRC / "pharm_query.py", "features", "--ligand", out / "confs.sdf",
-        "--receptor", out / "confs.sdf", "-o", out / "features.csv")
+        "--receptor", out / "confs.sdf", "-o", out / "features.csv",
+        expect_fail=True)
+
+    run(SRC / "pharm_query.py", "features", "--ligand", out / "one.sdf",
+        "--receptor", out / "confs.sdf", "-o", out / "features.csv",
+        "--reference-smiles", SMILES[0][1])
+
+    # A template whose bond orders disagree with the reference must stop the
+    # run rather than produce features from it.
+    run(SRC / "pharm_query.py", "features", "--ligand", out / "one.sdf",
+        "--reference-smiles", "c1ccccc1O", expect_fail=True)
+
+    run(SRC / "pharm_query.py", "features", "--ligand", out / "one.sdf",
+        "--no-reference")
 
     # Listing the properties is how the real RMSD property name gets found.
     run(SRC / "pharm_hits.py", "--from", "pharmit", hits_sdf,

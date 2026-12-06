@@ -113,6 +113,19 @@ def parse_args():
     f.add_argument("--polar-contact", type=float, default=3.5,
                    help="Distance (A) for a donor/acceptor to count as "
                         "H-bonding to a receptor polar atom (default: 3.5)")
+    f.add_argument("--reference-cif", type=Path, default=None,
+                   help="mmCIF holding the ligand's chemical component "
+                        "definition, e.g. data/ESR1/1XP1.cif. Its "
+                        "_chem_comp_bond table is the authoritative bond "
+                        "orders, so this is the best reference available.")
+    f.add_argument("--reference-comp", default=None,
+                   help="Component id in --reference-cif, e.g. AIH")
+    f.add_argument("--reference-smiles", default=None,
+                   help="Reference SMILES, if no CIF is to hand")
+    f.add_argument("--no-reference", action="store_true",
+                   help="Proceed with no bond-order reference. Prints a "
+                        "warning on every run and should not be used for a "
+                        "query that goes in the write-up.")
 
     d = sub.add_parser("describe", help="Summarise a pharmit session JSON")
     d.add_argument("json", type=Path)
@@ -125,6 +138,17 @@ def parse_args():
     a.add_argument("--template-smiles", default=None,
                    help="Template SMILES, instead of --ligand. Use this if "
                         "RDKit will not sanitize the LIT-PCBA mol2.")
+    a.add_argument("--reference-cif", type=Path, default=None,
+                   help="mmCIF with the ligand's component definition, e.g. "
+                        "data/ESR1/1XP1.cif. A wrong bond-order graph "
+                        "changes the fingerprint, so the same check as "
+                        "`features` applies here.")
+    a.add_argument("--reference-comp", default=None,
+                   help="Component id in --reference-cif, e.g. AIH")
+    a.add_argument("--reference-smiles", default=None,
+                   help="Reference SMILES instead of a CIF")
+    a.add_argument("--no-reference", action="store_true",
+                   help="Proceed unchecked (warns on every run)")
     a.add_argument("--template-id", default=None,
                    help="Name to record for the template (default: the "
                         "ligand file's stem, or the molecule's _Name)")
@@ -204,6 +228,216 @@ def load_mol(path, sanitize=True):
     return mol
 
 
+# ------------------------------------------------- bond-order verification
+#
+# Why this exists: obabel warns "Failed to kekulize aromatic bonds in MOL2
+# file" on LIT-PCBA's ESR1_ant mol2 files. That warning is harmless for the
+# docking box (coordinates only) and for the receptor (GNINA types its own
+# atoms), but a pharmacophore query is built from PERCEIVED CHEMISTRY, and
+# Aromatic features come from exactly the ring perception that failed. A
+# badly kekulized template silently loses or invents ring features, and the
+# query looks perfectly reasonable either way. So the template's bond orders
+# are checked against an authoritative reference before any feature is
+# believed, and repaired from it when they disagree.
+
+CIF_ORDER = {"sing": 1.0, "doub": 2.0, "trip": 3.0, "arom": 1.5}
+
+
+def reference_from_cif(path, comp_id):
+    """Build a reference molecule from an mmCIF chemical component.
+
+    An mmCIF deposited with a structure carries `_chem_comp_atom` and
+    `_chem_comp_bond` for every ligand in it, with explicit Kekule bond
+    orders. That is the authority: it is what the depositor and the PDB
+    agreed the molecule is, with no bond perception anywhere in the path.
+    """
+    from rdkit import Chem
+
+    atoms, bonds = [], []
+    headers, rows_of = [], None
+    with open(path) as fh:
+        for raw in fh:
+            line = raw.rstrip("\n")
+            s = line.strip()
+            if s.startswith("_chem_comp_atom."):
+                headers.append(s.split(".", 1)[1])
+                rows_of = "atom"
+                continue
+            if s.startswith("_chem_comp_bond."):
+                headers.append(s.split(".", 1)[1])
+                rows_of = "bond"
+                continue
+            if rows_of and (s.startswith("_") or s in ("loop_", "#", "")):
+                headers, rows_of = [], None
+                continue
+            if rows_of:
+                parts = s.split()
+                if len(parts) < len(headers):
+                    continue
+                rec = dict(zip(headers, parts))
+                if rec.get("comp_id") != comp_id:
+                    continue
+                if rows_of == "atom":
+                    atoms.append((rec.get("atom_id"),
+                                  rec.get("type_symbol", "").capitalize()))
+                else:
+                    bonds.append((rec.get("atom_id_1"), rec.get("atom_id_2"),
+                                  (rec.get("value_order") or "sing").lower()))
+
+    if not atoms or not bonds:
+        sys.exit(f"Error: no _chem_comp_atom/_chem_comp_bond rows for "
+                 f"component {comp_id!r} in {path}. Component ids present "
+                 "can be listed with: grep '^_chem_comp.id' -A 20 "
+                 f"{path}")
+
+    rw = Chem.RWMol()
+    idx = {}
+    for name, sym in atoms:
+        if sym in ("", "D"):
+            sym = "H"
+        a = Chem.Atom(sym)
+        a.SetNoImplicit(True)
+        idx[name] = rw.AddAtom(a)
+    for a1, a2, order in bonds:
+        if a1 not in idx or a2 not in idx:
+            continue
+        bt = {1.0: Chem.BondType.SINGLE, 2.0: Chem.BondType.DOUBLE,
+              3.0: Chem.BondType.TRIPLE,
+              1.5: Chem.BondType.AROMATIC}[CIF_ORDER.get(order, 1.0)]
+        rw.AddBond(idx[a1], idx[a2], bt)
+
+    mol = rw.GetMol()
+    try:
+        Chem.SanitizeMol(mol)
+    except Exception as e:
+        sys.exit(f"Error: the {comp_id} definition in {path} would not "
+                 f"sanitize: {e}")
+    return Chem.RemoveHs(mol)
+
+
+def describe_mol(mol):
+    """The handful of numbers that catch a bond-perception failure."""
+    from rdkit import Chem
+    from rdkit.Chem import rdMolDescriptors
+
+    flat = Chem.RemoveHs(mol)
+    ri = flat.GetRingInfo()
+    arom_rings = sum(1 for r in ri.AtomRings()
+                     if all(flat.GetAtomWithIdx(i).GetIsAromatic()
+                            for i in r))
+    return {
+        "formula": rdMolDescriptors.CalcMolFormula(flat),
+        "heavy_atoms": flat.GetNumHeavyAtoms(),
+        "bonds": flat.GetNumBonds(),
+        "rings": ri.NumRings(),
+        "aromatic_rings": arom_rings,
+        "aromatic_atoms": sum(1 for a in flat.GetAtoms()
+                              if a.GetIsAromatic()),
+        "smiles": Chem.MolToSmiles(flat),
+        # Stereochemistry is deliberately excluded from the comparison. An
+        # mmCIF chemical component carries chirality in its own fields, which
+        # this reader does not read, while a 3D file gets stereo from
+        # coordinates -- so the two legitimately differ there. Nothing about
+        # a pharmacophore feature depends on it: what a kekulization failure
+        # corrupts is the bond-order graph, and that is what is compared.
+        "graph_smiles": Chem.MolToSmiles(flat, isomericSmiles=False),
+    }
+
+
+def verify_and_repair(mol, ref, label="template"):
+    """Check `mol`'s perceived chemistry against `ref`; repair if it can.
+
+    Returns (mol_to_use, report_lines, ok). `ok` is False when the two
+    disagree in a way that bond-order transfer could not fix, which means
+    every feature downstream is suspect.
+    """
+    from rdkit import Chem
+    from rdkit.Chem import AllChem
+
+    lines, ok = [], True
+    got, want = describe_mol(mol), describe_mol(ref)
+
+    lines.append(f"reference: {want['formula']}, {want['heavy_atoms']} heavy "
+                 f"atoms, {want['bonds']} bonds, {want['aromatic_rings']} "
+                 f"aromatic ring(s)")
+    lines.append(f"{label}:  {got['formula']}, {got['heavy_atoms']} heavy "
+                 f"atoms, {got['bonds']} bonds, {got['aromatic_rings']} "
+                 f"aromatic ring(s)")
+
+    if got["graph_smiles"] == want["graph_smiles"]:
+        lines.append("MATCH: the perceived bond-order graph is identical to "
+                     "the reference (stereochemistry is not compared; see "
+                     "describe_mol). Aromatic ring features can be trusted.")
+        return mol, lines, True
+
+    for key in ("formula", "heavy_atoms", "bonds", "aromatic_rings",
+                "aromatic_atoms"):
+        if got[key] != want[key]:
+            lines.append(f"  MISMATCH {key}: {got[key]} != {want[key]}")
+
+    # Connectivity right, bond orders wrong is the kekulization failure mode,
+    # and it is repairable: take the reference's bond orders and keep the
+    # crystal coordinates.
+    try:
+        fixed = AllChem.AssignBondOrdersFromTemplate(ref, Chem.RemoveHs(mol))
+    except Exception as e:
+        msg = str(e)
+        lines.append(f"REPAIR FAILED ({type(e).__name__}): {msg}")
+        if "matching" in msg.lower() or "substructure" in msg.lower():
+            lines.append("The heavy-atom connectivity disagrees with the "
+                         "reference, so this is not a kekulization problem: "
+                         "it is the wrong molecule, or atoms are missing. Do "
+                         "NOT build a query from this file.")
+        else:
+            lines.append("The file could not be made into a valid molecule "
+                         "at all -- a kekulization or valence failure, which "
+                         "is what the obabel mol2 warning predicts.")
+            lines.append("Fix the file rather than the query: regenerate the "
+                         "ligand from the reference and keep the crystal "
+                         "coordinates, e.g. write the mol2 out as SDF with "
+                         "obabel and pass that, or take the component's own "
+                         "coordinates from the mmCIF. Then re-run this "
+                         "check; it must say MATCH or REPAIRED.")
+        return mol, lines, False
+
+    after = describe_mol(fixed)
+    if after["graph_smiles"] == want["graph_smiles"]:
+        lines.append("REPAIRED: bond orders transferred from the reference; "
+                     "coordinates untouched. Features below come from the "
+                     "repaired molecule.")
+        if after["aromatic_rings"] != got["aromatic_rings"]:
+            lines.append(f"  aromatic rings {got['aromatic_rings']} -> "
+                         f"{after['aromatic_rings']}: the original file "
+                         "would have given the wrong ring features.")
+        return fixed, lines, True
+
+    lines.append("REPAIR INCOMPLETE: bond orders transferred but the result "
+                 "still differs from the reference.")
+    lines.append(f"  got:  {after['graph_smiles']}")
+    lines.append(f"  want: {want['graph_smiles']}")
+    return fixed, lines, False
+
+
+def load_reference(args):
+    """Build the reference molecule from whichever source was given."""
+    from rdkit import Chem
+
+    if args.reference_cif:
+        if not args.reference_comp:
+            sys.exit("Error: --reference-cif needs --reference-comp "
+                     "(the ligand's 3-letter component id, e.g. AIH)")
+        if not args.reference_cif.is_file():
+            sys.exit(f"Error: not found: {args.reference_cif}")
+        return reference_from_cif(args.reference_cif, args.reference_comp)
+    if args.reference_smiles:
+        ref = Chem.MolFromSmiles(args.reference_smiles)
+        if ref is None:
+            sys.exit(f"Error: unparsable --reference-smiles: "
+                     f"{args.reference_smiles!r}")
+        return ref
+    return None
+
+
 def heavy_coords(mol):
     """[(element, (x, y, z))] for heavy atoms of a molecule."""
     conf = mol.GetConformer()
@@ -246,6 +480,36 @@ def cmd_features(args):
         sys.exit(f"Error: {args.ligand} has no 3D coordinates. The query must "
                  "come from the ligand's BOUND pose; a 2D or re-embedded "
                  "structure is in the wrong frame and the query is meaningless.")
+
+    # Verify the perceived chemistry BEFORE detecting any feature. Aromatic
+    # features come from ring perception, which is what a kekulization
+    # failure breaks, so a query built from an unverified mol2 can be wrong
+    # in a way nothing downstream would reveal.
+    ref = load_reference(args)
+    if ref is None:
+        if not args.no_reference:
+            sys.exit(
+                "Error: no bond-order reference given.\n"
+                "LIT-PCBA's mol2 files make obabel warn 'Failed to kekulize "
+                "aromatic bonds', and\naromatic query features come from "
+                "exactly that perception. Pass one of:\n"
+                "  --reference-cif data/ESR1/1XP1.cif --reference-comp AIH\n"
+                "  --reference-smiles '<SMILES>'\n"
+                "or --no-reference to proceed unchecked (not for a query "
+                "that goes in the write-up).")
+        print("WARNING: no bond-order reference. If this template came from "
+              "a mol2, its\naromatic ring features may be wrong and nothing "
+              "below will show it.\n")
+    else:
+        lig, report, ok = verify_and_repair(lig, ref, label="template")
+        print("--- bond-order check ---")
+        for line in report:
+            print(line)
+        print()
+        if not ok:
+            sys.exit("Stopping: the template's perceived chemistry does not "
+                     "match the reference, so no feature below would be "
+                     "trustworthy.")
 
     fdef = Path(RDConfig.RDDataDir) / "BaseFeatures.fdef"
     factory = ChemicalFeatures.BuildFeatureFactory(str(fdef))
@@ -476,6 +740,29 @@ def cmd_analogs(args):
         if not args.ligand.is_file():
             sys.exit(f"Error: not found: {args.ligand}")
         raw = load_mol(args.ligand)
+        ref = load_reference(args)
+        if ref is None:
+            if not args.no_reference:
+                sys.exit(
+                    "Error: no bond-order reference given. A mis-kekulized "
+                    "template changes its\nfingerprint, so every Tanimoto "
+                    "below would be wrong. Pass one of:\n"
+                    "  --reference-cif data/ESR1/1XP1.cif "
+                    "--reference-comp AIH\n"
+                    "  --reference-smiles '<SMILES>'\n"
+                    "or --no-reference to proceed unchecked.")
+            print("WARNING: no bond-order reference; the template's "
+                  "fingerprint is unverified.\n")
+        else:
+            raw, report, ok = verify_and_repair(raw, ref, label="template")
+            print("--- bond-order check ---")
+            for line in report:
+                print(line)
+            print()
+            if not ok:
+                sys.exit("Stopping: the template's perceived chemistry does "
+                         "not match the reference, so its fingerprint would "
+                         "be wrong.")
         # A fingerprint needs a sanitized molecule, unlike the coordinates
         # the `features` subcommand gets away with.
         tmpl = Chem.MolFromSmiles(Chem.MolToSmiles(raw))

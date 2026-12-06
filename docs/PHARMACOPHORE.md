@@ -183,7 +183,51 @@ unfalsifiable and the honest write-up has to say so. So the rule is:
 4. Screen once. If the query is later changed, the write-up reports both the
    original and the revision, and says which came first.
 
-Two substantive points that follow:
+**The template's bond orders are verified before any feature is believed.**
+Converting LIT-PCBA's ESR1_ant mol2 files, obabel warns *"Failed to kekulize
+aromatic bonds in MOL2 file"*. That warning is harmless for the docking box,
+which is coordinates only, and for the receptor, since GNINA types its own
+atoms. It lands squarely on the pharmacophore, because Aromatic features come
+from exactly the ring perception that failed, and a template with lost or
+invented aromatic rings yields a query that looks entirely reasonable.
+
+So `pharm_query.py features` and `analogs` **refuse to run without a
+bond-order reference** (`--no-reference` overrides and says so on every
+line of output). The reference of choice is the structure's own mmCIF: a
+deposited mmCIF carries `_chem_comp_atom` and `_chem_comp_bond` with explicit
+Kekulé bond orders for every ligand in it, which is authority with no bond
+perception anywhere in the path, and `data/ESR1/1XP1.cif` is already in the
+repo.
+
+```
+src/pharm_query.py features --ligand <template>_ligand.mol2 \
+    --reference-cif data/ESR1/1XP1.cif --reference-comp AIH \
+    --receptor <template>_protein.mol2
+```
+
+It compares formula, heavy atoms, bonds, aromatic rings, aromatic atoms and
+the canonical bond-order graph; stereochemistry is deliberately excluded,
+since a 3D file gets stereo from coordinates while the CIF carries it in
+fields this reader does not read, and no pharmacophore feature depends on it.
+On a mismatch it tries `AssignBondOrdersFromTemplate`, which transfers the
+reference's bond orders and keeps the crystal coordinates — the exact repair
+for a kekulization failure — and reports if the aromatic ring count changed.
+If that cannot be made to agree, the run stops instead of emitting features.
+
+**Checked for 1XP1/AIH, 2026-12-06:** `data/ESR1/AIH_native.sdf` matches the
+`AIH` component in `data/ESR1/1XP1.cif` exactly — C28H31NO4S, 34 heavy
+atoms, 38 bonds, 3 aromatic rings, 18 aromatic bonds, consistent with the
+CIF's own name, 2,3-dihydro-1,4-benzoxathiin-6-ol with a 4-hydroxyphenyl and
+a dimethylpyrrolidinyl-ethoxyphenyl. So that file is sound. Two caveats: it
+was produced by obabel from `1XP1_receptor_ligand.pdb`, and a PDB file has no
+bond orders at all, so it was a *lucky* perception rather than a safe one —
+which is the argument for keeping the check. And it is **not** the file the
+query will use: that is LIT-PCBA's own `1xp1_ligand.mol2`, which is a
+different file and is still unchecked, because no LIT-PCBA data has been
+downloaded. The check must be run on it, and it is wired to refuse rather
+than to be forgotten.
+
+Two further substantive points:
 
 **The template must be a LIT-PCBA-supplied structure, and the same one the
 docking box was built on.** Corrected 2026-12-06: an earlier version of this
