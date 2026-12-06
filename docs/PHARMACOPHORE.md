@@ -127,6 +127,11 @@ the rest come out of the files we already have.
 **One query per target, built from the same structure the docking box was
 built on, before any enrichment number is looked at.**
 
+**Decided by susu, 2026-12-06: one co-crystal ligand, fixed up front.** Not a
+consensus over several antagonist structures, and not revised after a first
+screen. So the four-step rule below is now binding, and if the query is ever
+changed the write-up reports both versions and which came first.
+
 The second clause matters more than it looks. PREREG.md deliberately leaves
 the pharmacophore definition unregistered, on the grounds that it is a
 method-development choice. That is defensible, but it leaves the
