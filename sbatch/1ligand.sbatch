@@ -6,7 +6,7 @@
 #SBATCH --ntasks=1
 #SBATCH --cpus-per-task=4
 #SBATCH --mem=16G
-#SBATCH --time=01:00:00
+#SBATCH --time=04:00:00
 #SBATCH --output=logs/1ligand-%j.out
 #SBATCH --error=logs/1ligand-%j.err
 #
@@ -17,6 +17,19 @@
 #
 # Array run (10k molecules per task, 20 tasks, 4 concurrent):
 #   SMH_CHUNK_SIZE=10000 sbatch --array=0-19%4 sbatch/1ligand.sbatch data/full.txt
+#
+# COST: budget ~0.7 s/molecule, not the ~0.04 s an easy sample suggests. Most
+# ligands embed in 50-125 ms, but bridged polycyclic cages fail every seeded
+# ETKDG attempt and then the random-coords fallback -- measured 2.0 s for a
+# chlorinated norbornene and 14.1 s for a morphinan cage. A few percent of
+# those dominate the runtime, so a 10k library is ~2 hours in one job. The
+# walltime here is 4 h for that reason; prefer the array, which also keeps
+# each task well inside it.
+#
+# In array mode do NOT pass -o: the per-task suffix is only applied to the
+# default output name, so an explicit -o makes every task write one file.
+# Join the per-task output afterwards:
+#   cat <stem>_prepped_0*.sdf > screen.sdf
 #
 # Override paths without editing this file:
 #   SMH_REPO=/path/to/smh SMH_PREP_SIF=/path/to/prep.sif sbatch ...
