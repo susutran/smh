@@ -185,17 +185,37 @@ unfalsifiable and the honest write-up has to say so. So the rule is:
 
 Two substantive points that follow:
 
-**The template must be the LIT-PCBA-supplied structure, not 1XP1.** The
-redock sanity check used 1XP1 and passed at 0.73 Å, which establishes that
-the docking setup works — it does not establish that 1XP1 is the right
-conformation for `ESR1_ant`. A pharmacophore query is far less forgiving
-about this than docking is: it is a set of fixed points in the receptor's
-frame, and an agonist-bound helix-12 conformation gives a genuinely different
-query from an antagonist-bound one. The query and the docking box must come
-from the *same* structure, or the two arms are not measuring the same site
-and the comparison is meaningless. LIT-PCBA ships a protein and co-crystal
-ligand per target (`litpcba.py` already records them as `structure_files`);
-use those.
+**The template must be a LIT-PCBA-supplied structure, and the same one the
+docking box was built on.** Corrected 2026-12-06: an earlier version of this
+section implied 1XP1 was the wrong structure. It is not — the audit repo susu
+found confirms 1XP1 is one of LIT-PCBA's own `ESR1_ant` templates and that
+its ligand matches the corrected reference exactly. So 1XP1 is a legitimate
+choice; it is simply one of several, and which one gets used has to be a
+decision rather than an inheritance from the sanity check.
+
+What still holds is the coupling. A pharmacophore query is far less forgiving
+than docking about the structure it comes from: it is a set of fixed points
+in the receptor's frame, and a different helix-12 conformation gives a
+genuinely different query. The query and the docking box must come from the
+*same* structure, or the two arms are not measuring the same site and the
+comparison is meaningless. `litpcba.py` already records each target's
+supplied structures as `structure_files`; pick one, record which, and use it
+for both arms.
+
+**The template's own analogs have to come out of the coverage metric.** A
+query drawn around one molecule gets a free pass on that molecule's close
+relatives: matching them is not evidence the method generalises. The docking
+arm has exactly the same exposure, because its receptor was built around the
+same co-crystal ligand, so the exclusion belongs to every method's coverage
+metric and not only the pharmacophore's.
+
+`pharm_query.py analogs` produces what the evaluation needs: the template's
+identity and SMILES, its nearest-active Tanimoto, and a CSV of every active
+with `tanimoto_to_template` and an `is_analog` flag. Fingerprint is Morgan
+r=2, 2048 bits — the same one PREREG.md fixes for scaffold clustering — and
+the default analog cut is 0.6, which is the similarity equivalent of the
+pre-registered Butina distance of 0.4, so "analog" here and "same cluster"
+there mean the same thing.
 
 **Expect the pharmacophore arm to lose, and say so in advance.** A query
 derived from one co-crystal ligand encodes one binding mode of one chemotype.
