@@ -38,10 +38,13 @@ fi
 
 TARGET="$1"; shift
 
-if [[ ! -f "$PHARMIT_SIF" ]]; then
+# A .sif file OR an unpacked sandbox directory: apptainer runs either, and
+# the sandbox is the route that works for this image, whose 2016 schema v1
+# manifest apptainer's OCI fetcher refuses. See containers/pharmit_fetch.sh.
+if [[ ! -f "$PHARMIT_SIF" && ! -d "$PHARMIT_SIF" ]]; then
     echo "ERROR: container not found: $PHARMIT_SIF" >&2
-    echo "Build it with: apptainer build --ignore-fakeroot-command \\" >&2
-    echo "    $PHARMIT_SIF $REPO/containers/pharmit.def" >&2
+    echo "Get it with: bash $REPO/containers/pharmit_fetch.sh" >&2
+    echo "then: export SMH_PHARMIT_SIF=$REPO/containers/pharmit-rootfs" >&2
     exit 1
 fi
 

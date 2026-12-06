@@ -14,7 +14,32 @@ From: dkoes/pharmit:latest
 # and every shared library it needs (boost 1.54, libopenbabel.so.4,
 # libjsoncpp, libann, libfcgi, libcgicc, libtcmalloc_minimal).
 #
-# Build (CPU node; no GPU, no network beyond the pull):
+# THIS RECIPE DOES NOT BUILD. Verified on the UIUC cluster 2026-12-06:
+#
+#   FATAL: conveyor failed to get: unsupported MediaType:
+#   "application/vnd.docker.distribution.manifest.v1+prettyjws"
+#
+# dkoes/pharmit was pushed in 2016 and is stored as a Docker schema v1
+# manifest, which apptainer's OCI fetcher (go-containerregistry) refuses
+# outright: github.com/google/go-containerregistry/issues/377. The registry
+# will not re-encode it on request, so no amount of retrying or flag-twiddling
+# makes `Bootstrap: docker` work here.
+#
+# USE containers/pharmit_fetch.sh INSTEAD. It pulls the layer blobs over plain
+# HTTPS with curl and unpacks them into a sandbox directory, which apptainer
+# runs exactly as it runs a .sif:
+#
+#   bash containers/pharmit_fetch.sh
+#   apptainer exec containers/pharmit-rootfs pharmitserver --help
+#   export SMH_PHARMIT_SIF=$PWD/containers/pharmit-rootfs
+#
+# This file is kept for two reasons: it documents what the image contains, and
+# it is the recipe to use if the author ever repushes under a v2 manifest. If
+# `skopeo` is available it also becomes usable via a local archive:
+#   skopeo copy docker://dkoes/pharmit:latest oci-archive:pharmit.oci
+#   apptainer build pharmit.sif oci-archive:pharmit.oci
+#
+# Build (if the manifest problem is ever gone):
 #   export APPTAINER_CACHEDIR=/scratch/$USER/.apptainer
 #   export APPTAINER_TMPDIR=/tmp/$USER-build && mkdir -p $APPTAINER_TMPDIR
 #   apptainer build --ignore-fakeroot-command pharmit.sif pharmit.def

@@ -40,12 +40,19 @@ TARGET="$1"; QUERY="$2"; shift 2
 [[ "$QUERY" = /* ]] || QUERY="$REPO/$QUERY"
 
 DBDIR="$REPO/out/pharm/db_$TARGET"
-for p in "$PHARMIT_SIF" "$QUERY"; do
-    if [[ ! -f "$p" ]]; then
-        echo "ERROR: not found: $p" >&2
-        exit 1
-    fi
-done
+if [[ ! -f "$QUERY" ]]; then
+    echo "ERROR: not found: $QUERY" >&2
+    exit 1
+fi
+# A .sif file OR an unpacked sandbox directory: apptainer runs either, and the
+# sandbox is the route that works for this image, whose 2016 schema v1
+# manifest apptainer's OCI fetcher refuses. See containers/pharmit_fetch.sh.
+if [[ ! -f "$PHARMIT_SIF" && ! -d "$PHARMIT_SIF" ]]; then
+    echo "ERROR: container not found: $PHARMIT_SIF" >&2
+    echo "Get it with: bash $REPO/containers/pharmit_fetch.sh" >&2
+    echo "then: export SMH_PHARMIT_SIF=$REPO/containers/pharmit-rootfs" >&2
+    exit 1
+fi
 if [[ ! -d "$DBDIR" ]]; then
     echo "ERROR: no database at $DBDIR" >&2
     echo "Run sbatch/pharmit_dbcreate.sbatch $TARGET <conformers.sdf> first." >&2
