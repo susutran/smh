@@ -77,6 +77,56 @@ FAMILY_TO_PHARMIT = {
     "NegIonizable": "NegativeIon",
 }
 
+# pharmit's OWN ligand feature definitions, copied verbatim from
+# pharmarec.cpp in dkoes/pharmit:latest, with its default tolerance radii.
+# RDKit's BaseFeatures.fdef and pharmit do not agree, and where they differ
+# pharmit wins, because pharmit is what runs the screen. The case that
+# matters here: RDKit gives a neutral tertiary amine both Donor and
+# PosIonizable, while pharmit's PositiveIon is `[+,...]` and its
+# HydrogenDonor needs `!H0`, so pharmit gives it NOTHING. Picking such a
+# point off an RDKit-only table would put a feature in the query that the
+# screen never assigns.
+PHARMIT_SMARTS = {
+    "Aromatic": (1.1, ["a1aaaaa1", "a1aaaa1"]),
+    "HydrogenDonor": (0.5, [
+        "[#7!H0&!$(N-[SX4](=O)(=O)[CX4](F)(F)F)]",
+        "[#8!H0&!$([OH][C,S,P]=O)]",
+        "[#16!H0]"]),
+    "HydrogenAcceptor": (0.5, [
+        "[#7&!$([nX3])&!$([NX3]-*=[!#6])&!$([NX3]-[a])&!$([NX4])"
+        "&!$(N=C([C,N])N)]",
+        "[$([O])&!$([OX2](C)C=O)&!$(*(~a)~a)]"]),
+    "PositiveIon": (0.75, [
+        "[+,+2,+3,+4]", "[$(CC)](=N)N", "[$(C(N)(N)=N)]", "[$(n1cc[nH]c1)]"]),
+    "NegativeIon": (0.75, [
+        "[-,-2,-3,-4]", "C(=O)[O-,OH,OX1]", "[$([S,P](=O)[O-,OH,OX1])]",
+        "c1[nH1]nnn1", "c1nn[nH1]n1", "C(=O)N[OH1,O-,OX1]",
+        "C(=O)N[OH1,O-]", "CO(=N[OH1,O-])",
+        "[$(N-[SX4](=O)(=O)[CX4](F)(F)F)]"]),
+    # Hydrophobic is deliberately left out of the agreement check: pharmit's
+    # definition is 15 patterns that merge branched terminals and whole rings
+    # into single points, so a per-atom comparison against RDKit's
+    # Hydrophobe would be noise rather than information.
+}
+
+
+def pharmit_atoms(mol, feature_type):
+    """Atom indices pharmit's own SMARTS assign to `feature_type`."""
+    from rdkit import Chem
+
+    entry = PHARMIT_SMARTS.get(feature_type)
+    if entry is None:
+        return None
+    hits = set()
+    for patt in entry[1]:
+        q = Chem.MolFromSmarts(patt)
+        if q is None:
+            continue
+        for match in mol.GetSubstructMatches(q):
+            hits.update(match)
+    return hits
+
+
 # ... and to the align-it .phar code, for cross-referencing the two paths.
 FAMILY_TO_PHAR = {
     "Donor": "HDON",
@@ -341,7 +391,48 @@ def describe_mol(mol):
         # a pharmacophore feature depends on it: what a kekulization failure
         # corrupts is the bond-order graph, and that is what is compared.
         "graph_smiles": Chem.MolToSmiles(flat, isomericSmiles=False),
+        # Charges and H counts cleared too: this is the bare heavy-atom
+        # skeleton with its bond orders. A template that differs from the
+        # reference only in protonation state matches here but not above,
+        # which is exactly the distinction that has to be drawn -- see
+        # verify_and_repair.
+        "skeleton": skeleton_smiles(flat),
+        "formal_charge": Chem.GetFormalCharge(flat),
     }
+
+
+def skeleton_smiles(mol):
+    """Canonical SMILES of the heavy-atom graph, ignoring charge, H and stereo.
+
+    Valence checking is skipped on purpose: with charges zeroed and hydrogen
+    counts dropped, many atoms are left formally under-valent, and that is
+    fine for comparing connectivity and bond orders, which is all this is
+    for.
+    """
+    from rdkit import Chem
+
+    rw = Chem.RWMol(mol)
+    for atom in rw.GetAtoms():
+        atom.SetFormalCharge(0)
+        atom.SetNumExplicitHs(0)
+        atom.SetNoImplicit(True)
+        atom.SetChiralTag(Chem.ChiralType.CHI_UNSPECIFIED)
+    bare = rw.GetMol()
+    try:
+        Chem.SanitizeMol(bare,
+                         sanitizeOps=Chem.SANITIZE_ALL ^ Chem.SANITIZE_PROPERTIES)
+    except Exception:
+        return None
+    return Chem.MolToSmiles(bare, isomericSmiles=False)
+
+
+def charge_summary(mol):
+    """[(atom index, symbol, charge)] for every charged heavy atom."""
+    from rdkit import Chem
+
+    flat = Chem.RemoveHs(mol)
+    return [(a.GetIdx(), a.GetSymbol(), a.GetFormalCharge())
+            for a in flat.GetAtoms() if a.GetFormalCharge() != 0]
 
 
 def verify_and_repair(mol, ref, label="template"):
@@ -368,6 +459,33 @@ def verify_and_repair(mol, ref, label="template"):
         lines.append("MATCH: the perceived bond-order graph is identical to "
                      "the reference (stereochemistry is not compared; see "
                      "describe_mol). Aromatic ring features can be trusted.")
+        return mol, lines, True
+
+    # Protonation state is the one difference that must NOT be treated as an
+    # error, and must NOT be "repaired" towards the reference. LIT-PCBA's
+    # 1xp1_ligand.mol2 carries the pyrrolidine nitrogen as [NH+], which the
+    # mmCIF component has as neutral N. The charged form is the chemically
+    # right one at physiological pH, and it is the form the query needs:
+    # pharmit's own ligand SMARTS make PositiveIon `[+,+2,+3,+4]` (plus
+    # amidine/guanidine/imidazole) and HydrogenDonor `[#7!H0...]`, so a
+    # NEUTRAL tertiary amine matches neither and the nitrogen gets no feature
+    # at all. For the ESR1 antagonist motif that would throw away the point
+    # the whole query rests on. So: same skeleton, different charge -> note
+    # it, keep the molecule exactly as it came.
+    if (got["skeleton"] is not None
+            and got["skeleton"] == want["skeleton"]
+            and got["formal_charge"] != want["formal_charge"]):
+        lines.append(f"PROTONATION DIFFERS, skeleton identical: template "
+                     f"charge {got['formal_charge']:+d}, reference "
+                     f"{want['formal_charge']:+d}.")
+        for idx, sym, chg in charge_summary(mol):
+            lines.append(f"  template atom {idx} ({sym}) {chg:+d}")
+        lines.append("Keeping the template as it came. The charged form is "
+                     "correct at physiological pH, and it is the form the "
+                     "query needs: pharmit's PositiveIon SMARTS is "
+                     "[+,+2,+3,+4] and its HydrogenDonor is [#7!H0...], so a "
+                     "neutral tertiary amine gets NEITHER feature. Do not "
+                     "neutralize this towards the reference.")
         return mol, lines, True
 
     for key in ("formula", "heavy_atoms", "bonds", "aromatic_rings",
@@ -524,6 +642,9 @@ def cmd_features(args):
             sys.exit(f"Error: {args.receptor} has no coordinates")
         rec_atoms = heavy_coords(rec)
 
+    # Pre-compute pharmit's own atom assignments once per feature type.
+    pharmit_sets = {t: pharmit_atoms(lig, t) for t in PHARMIT_SMARTS}
+
     rows = []
     for i, feat in enumerate(feats, start=1):
         fam = feat.GetFamily()
@@ -535,10 +656,20 @@ def cmd_features(args):
         contacts = (d_any is not None and d_any <= args.contact)
         hbond = (fam in ("Donor", "Acceptor") and d_pol is not None
                  and d_pol <= args.polar_contact)
+        ptype = FAMILY_TO_PHARMIT.get(fam, fam)
+        # Would pharmit assign this type to these atoms? "-" where its
+        # definition is not comparable per-atom (Hydrophobic).
+        pset = pharmit_sets.get(ptype)
+        if pset is None:
+            agrees = "-"
+        else:
+            agrees = int(bool(set(feat.GetAtomIds()) & pset))
         rows.append({
             "point": i,
             "rdkit_family": fam,
-            "pharmit_type": FAMILY_TO_PHARMIT.get(fam, fam),
+            "pharmit_type": ptype,
+            "pharmit_agrees": agrees,
+            "pharmit_radius": PHARMIT_SMARTS.get(ptype, ("", ))[0] or "",
             "phar_code": FAMILY_TO_PHAR.get(fam, "?"),
             "atom_ids": " ".join(str(a) for a in feat.GetAtomIds()),
             "x": round(xyz[0], 3),
@@ -568,10 +699,23 @@ def cmd_features(args):
               "receptor N/O/S")
     else:
         print("  no --receptor given, so contact columns are blank")
+    disputed = [r for r in rows if r["pharmit_agrees"] == 0]
+    if disputed:
+        print(f"  {len(disputed)} feature(s) RDKit assigns that pharmit's own "
+              "SMARTS do NOT:")
+        for r in disputed:
+            print(f"    point {r['point']}: {r['rdkit_family']} on atom(s) "
+                  f"{r['atom_ids']} -> pharmit assigns no {r['pharmit_type']}")
+        print("  Do not put those in the query: pharmit is what runs the "
+              "screen, and it\n  would not place a feature there. "
+              "(pharmit_agrees = '-' means its definition\n  is not "
+              "comparable per atom, which is only Hydrophobic.)")
+
     print("\nA query of every feature here will match almost nothing: it is "
           "the whole ligand.\nPick a small set (3-5 points is the usual "
           "working range) and record WHY in\ndocs/PHARMACOPHORE.md before you "
-          "look at any enrichment number.")
+          "look at any enrichment number.\nThe pharmit_radius column is "
+          "pharmit's default tolerance for each type.")
 
     if args.output:
         args.output.parent.mkdir(parents=True, exist_ok=True)

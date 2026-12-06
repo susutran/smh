@@ -227,6 +227,43 @@ different file and is still unchecked, because no LIT-PCBA data has been
 downloaded. The check must be run on it, and it is wired to refuse rather
 than to be forgotten.
 
+**Protonation is a difference, not an error, and the charged form is the one
+to keep.** LIT-PCBA's `1xp1_ligand.mol2` carries the pyrrolidine nitrogen as
+`[NH+]`; the mmCIF component has it neutral. Same skeleton, same
+stereochemistry. The check reports `PROTONATION DIFFERS, skeleton identical`,
+names the charged atoms, and keeps the template exactly as it came — it does
+**not** neutralize towards the reference, because that would be the wrong
+molecule for this query.
+
+Why it matters more than it looks, from pharmit's own `pharmarec.cpp`: its
+ligand `PositiveIon` is `[+,+2,+3,+4]` (plus amidine, guanidine, imidazole)
+and its `HydrogenDonor` requires `!H0`. A **neutral** tertiary amine
+therefore matches *neither*, and pharmit places no feature at all on that
+nitrogen. RDKit's `BaseFeatures.fdef` is looser and gives it both Donor and
+PosIonizable. For the ESR1 antagonist motif, whose cationic side chain is
+the point the pharmacophore rests on, building the query from the neutral
+form would silently drop it.
+
+**So the features table reports pharmit's verdict, not only RDKit's.**
+`pharmit_agrees` is 0 where RDKit assigns a feature pharmit's own SMARTS do
+not, and those points must stay out of the query — pharmit runs the screen.
+`pharmit_radius` carries pharmit's default tolerance per type (Aromatic 1.1,
+Donor 0.5, Acceptor 0.5, PositiveIon 0.75, NegativeIon 0.75, Hydrophobic
+1.0). `-` means the definition is not comparable per atom, which is only
+Hydrophobic: pharmit merges branched terminals and whole rings into single
+points across 15 patterns.
+
+Measured on the two forms of AIH, 2026-12-06:
+
+| template | features | `pharmit_agrees = 0` |
+|---|---|---|
+| neutral (CIF / PDB-derived) | 20 | 2 — Donor and PosIonizable on the pyrrolidine N |
+| protonated (as LIT-PCBA ships) | 33 | none |
+
+**Decision: the query uses LIT-PCBA's protonated ligand as supplied, and
+that nitrogen enters the query as a PositiveIon** (pharmit also makes it a
+HydrogenDonor, which a query may use or not).
+
 Two further substantive points:
 
 **The template must be a LIT-PCBA-supplied structure, and the same one the
