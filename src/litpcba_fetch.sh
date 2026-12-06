@@ -40,15 +40,19 @@ case "$VARIANT" in
     *) echo "ERROR: SMH_LITPCBA_VARIANT must be 'full' or 'ave_unbiased'" >&2; exit 2 ;;
 esac
 
-# Tried in order. The first is the location the lab's dataset page gives as of
-# 2026-12; the https form is tried too in case the host stops serving plain
-# http. Override entirely with SMH_LITPCBA_URL.
+# Tried in order, https first: the host redirects http -> https, and a plain
+# http fetch of the old path returned the redirect page rather than following
+# through. Verified live 2026-12-06 with a HEAD request:
+#   LIT-PCBA_full.tar.gz          200  53,808,785 bytes  application/x-gzip
+#   LIT-PCBA_AVE_unbiased.tar.gz  200  57,399,933 bytes  application/x-gzip
+#   LIT-PCBA/Files/LIT-PCBA.tgz   404  (the old path, now dead)
+# Override entirely with SMH_LITPCBA_URL.
 if [[ -n "${SMH_LITPCBA_URL:-}" ]]; then
     URLS=("$SMH_LITPCBA_URL")
     NAME="$(basename "${SMH_LITPCBA_URL%%\?*}")"
 else
-    URLS=("http://drugdesign.unistra.fr/downloads/datasets/$NAME"
-          "https://drugdesign.unistra.fr/downloads/datasets/$NAME")
+    URLS=("https://drugdesign.unistra.fr/downloads/datasets/$NAME"
+          "http://drugdesign.unistra.fr/downloads/datasets/$NAME")
 fi
 
 ARCHIVE="$REPO/data/litpcba/$NAME"
