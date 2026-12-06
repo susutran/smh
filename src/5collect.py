@@ -266,6 +266,32 @@ def main():
         records.append(row)
 
     df = pd.DataFrame(records)
+
+    # Duplicate structures should have been collapsed upstream by
+    # litpcba.py prepare. If any survived, say so loudly: duplicate actives are
+    # perfectly correlated and inflate EF at small cuts, which is exactly the
+    # redundancy arXiv 2507.21404 is about.
+    if "smiles" in df.columns:
+        canon = []
+        for smi in df["smiles"]:
+            mol = Chem.MolFromSmiles(smi) if isinstance(smi, str) else None
+            canon.append(Chem.MolToSmiles(mol) if mol is not None else None)
+        df["_canon"] = canon
+        for cls, name in ((1, "actives"), (0, "inactives")):
+            sub = df[(df["label"] == cls) & df["_canon"].notna()]
+            dup = sub["_canon"].duplicated(keep=False)
+            n_dup_rows = int(dup.sum())
+            if n_dup_rows:
+                n_groups = sub.loc[dup, "_canon"].nunique()
+                print(f"\nWARNING: {n_dup_rows} {name} share {n_groups} distinct "
+                      f"structures (duplicate canonical SMILES). These should "
+                      f"have been collapsed by litpcba.py prepare; duplicates "
+                      f"are perfectly correlated and distort enrichment at "
+                      f"small cuts. Example: "
+                      f"{sub.loc[dup, 'ligand_id'].head(3).tolist()}",
+                      file=sys.stderr)
+        df = df.drop(columns=["_canon"])
+
     args.output.parent.mkdir(parents=True, exist_ok=True)
     df.to_csv(args.output, index=False)
 

@@ -10,7 +10,8 @@
 #SBATCH --output=logs/6eval-%j.out
 #SBATCH --error=logs/6eval-%j.err
 #
-# Stages 5-7: collect GNINA output, score every method, stratify.
+# Stages 5-8: collect GNINA output, score every method, scaffold coverage,
+# feature rank model.
 #
 #   sbatch sbatch/6evaluate.sbatch ESR1_ant
 #
@@ -48,7 +49,7 @@ mkdir -p "$REPO/logs" "$REPO/out"
 
 run() { apptainer exec --bind "$REPO:$REPO" "$PREP_SIF" python3 "$@"; }
 
-echo "=== smh stages 5-7: evaluation ($TARGET) ==="
+echo "=== smh stages 5-8: evaluation ($TARGET) ==="
 echo "container: $PREP_SIF"
 echo "sdf:       ${DOCK[*]}"
 echo "labels:    $LABELS"
@@ -64,27 +65,7 @@ echo "--- stage 6: metrics ---"
 PHARM_ARGS=()
 if [[ -f "$PHARM" ]]; then
     PHARM_ARGS=(--pharm "$PHARM")
-    # src/pharm_hits.py writes `ligand_id` plus at most one score column, and
-    # names it after the score it found. Read it off the header rather than
-    # hardcoding one, so an unranked hit set stays unranked instead of being
-    # scored by a column that is not there.
-    # Field 2 only if there is one: a one-column file is an unranked hit set,
-    # and `cut -f2` would hand back `ligand_id` and look like a score column.
-    PHARM_SCORE="$(head -1 "$PHARM" | tr -d '\r' \
-                   | awk -F, 'NF>1 {print $2}')"
-    case "$PHARM_SCORE" in
-        rmsd|order_rank)
-            PHARM_ARGS+=(--pharm-score-col "$PHARM_SCORE"
-                         --pharm-score-direction lower) ;;
-        sim|tanimoto|tversky_ref|tversky_db)
-            PHARM_ARGS+=(--pharm-score-col "$PHARM_SCORE"
-                         --pharm-score-direction higher) ;;
-        "")
-            echo "(pharm hits carry no score: evaluated as an unranked set)" ;;
-        *)
-            echo "WARNING: unrecognised pharm score column '$PHARM_SCORE';" \
-                 "evaluating the hits as an unranked set" ;;
-    esac
+    # add --pharm-score-col rmsd here once the pharmit output format is known
 else
     echo "(no $PHARM -- docking scores only)"
 fi
@@ -92,8 +73,18 @@ run "$REPO/src/6evaluate.py" "$SCORES" "${PHARM_ARGS[@]}" \
     -o "$REPO/out/eval_$TARGET" "$@"
 
 echo
-echo "--- stage 7: stratified ---"
-run "$REPO/src/7stratify.py" "$SCORES" -o "$REPO/out/strat_$TARGET"
+echo "--- stage 7: scaffold coverage (PRIMARY) ---"
+run "$REPO/src/7stratify.py" "$SCORES" --target "$TARGET" "${PHARM_ARGS[@]}" \
+    -o "$REPO/out/strat_$TARGET"
+
+echo
+echo "--- stage 8: feature rank model ---"
+# SMH_PHARM_QUERY must list the feature families the pharmit query actually
+# uses, e.g. "Donor,Aromatic,Hydrophobe". The default is all four common ones,
+# which is too loose to separate anything.
+run "$REPO/src/8rankmodel.py" "$SCORES" --target "$TARGET" "${PHARM_ARGS[@]}" \
+    ${SMH_PHARM_QUERY:+--pharm-query "$SMH_PHARM_QUERY"} \
+    -o "$REPO/out/rank_$TARGET"
 
 echo
 echo "finished:  $(date -Is)"

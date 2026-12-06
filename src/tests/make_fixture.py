@@ -103,7 +103,12 @@ def main():
          "--target", "FIXTURE", "-o", scores])
     run([SRC / "6evaluate.py", scores, "--pharm", ph,
          "--pharm-score-col", "rmsd", "-o", out_dir / "eval", "--n-boot", 200])
-    run([SRC / "7stratify.py", scores, "-o", out_dir / "strat", "--n-boot", 100])
+    run([SRC / "7stratify.py", scores, "-o", out_dir / "strat",
+         "--target", "ESR1_ant", "--pharm", ph, "--pharm-score-col", "rmsd",
+         "--template-smiles", "Oc1ccc2c(c1)CCc1ccccc1-2", "--n-boot", 100])
+    run([SRC / "8rankmodel.py", scores, "-o", out_dir / "rank",
+         "--target", "ESR1_ant", "--pharm", ph, "--pharm-score-col", "rmsd",
+         "--pharm-query", "Donor,Aromatic,Hydrophobe", "--n-boot", 200])
     print(f"\nfixture OK -> {out_dir}")
     return 0
 

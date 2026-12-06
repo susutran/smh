@@ -1,7 +1,8 @@
-# Pre-registration: stratified enrichment analysis
+# Pre-registration: motif-enrichment analysis
 
-Status: **DRAFT — not yet locked.** Confirm or change the lists below, then
-commit this file together with `src/features.py` and the output of
+Status: **LOCKED 2026-12-06** by susu, except for item 1 under "Still open"
+below, which depends on what pharmit returns and cannot bias anything.
+Commit this file together with `src/features.py` and the output of
 `src/7stratify.py --dump-prereg`. That commit is the pre-registration. After
 it, do not change `features.py`, and do not look at any stratified result
 before it exists.
@@ -13,10 +14,16 @@ can have been chosen with results in view.
 
 Fixed in advance:
 
-- **Metrics**: ROC AUC, EF at 0.5%, 1% and 5%, BEDROC with α = 20.
-- **Primary metric for the headline comparison**: EF 1%. AUC is reported for
-  every method but is not the primary metric — it weights the whole list,
-  and a screen only ever buys the top of it.
+- **Metrics**: ROC AUC, EF at 0.5%, 1% and 5%, BEDROC with **α = 100**.
+- **Primary metric for the headline comparison**: **BEDROC (α = 100)**, which
+  concentrates ~80% of its weight in the top ~1.6% of the list. Chosen over
+  EF 1% because its value does not depend on the active/inactive ratio, so it
+  is comparable across targets with very different active counts.
+- **Reported alongside, not as the headline**: EF at 0.5%, 1% and 5%, always
+  printed next to the ceiling that the target's active ratio imposes (EF 1% is
+  capped near 100 for ESR1_ant and near 33 for MAPK1 at 10k inactives, so the
+  raw numbers are not comparable between targets). AUC is reported for every
+  method but weights the whole list, and a screen only ever buys the top.
 - **Uncertainty**: stratified bootstrap, 2000 replicates, seed 61453,
   95% percentile intervals. Actives and inactives are resampled separately so
   the baseline hit rate is held fixed.
@@ -24,8 +31,15 @@ Fixed in advance:
   difference in each metric with a 95% interval. A difference counts as real
   only if its interval excludes zero. No p-values.
 - **Baseline method for all differences**: Vina (`minimizedAffinity`).
-- **Methods**: `vina`, `cnnscore`, `cnnaffinity`, `cnn_vs`, the pharmacophore
-  screen alone, and pharmacophore-prefilter-then-dock for each of the four.
+- **Methods in the headline comparison**: `vina`, `cnnscore`, `cnnaffinity`,
+  the pharmacophore screen alone, and pharmacophore-prefilter-then-dock for
+  each of the three.
+- **`cnn_vs` (CNNscore × CNNaffinity) is secondary.** It is still computed and
+  still appears in every output table, but it is out of the headline
+  comparison: the project question names three scores, and a product of two of
+  them is a fourth thing that would otherwise invite reading whichever of the
+  four looked best. It gets one sentence in the write-up, not a column in the
+  main figure.
 - **Per-ligand score**: the best pose's value for that score, taken
   independently per score. (So the Vina row and the CNNscore row may come
   from different poses of the same ligand. That is what a prospective screen
@@ -36,52 +50,178 @@ Fixed in advance:
   orderings within a tie block, so an unranked pharmacophore hit list is
   scored honestly rather than by whatever order the file happened to be in.
 
+## Primary result: do the methods find chemically relevant motifs?
+
+The headline is **scaffold coverage**: how many distinct active scaffold
+series each method pulls into its top 1%, against the total number of series
+among the actives and against the most a perfect ranking could reach at that
+cut. EF cannot see the difference between forty actives from one series and
+twenty from six; for this question the second is the better answer, and the
+fixture contains two methods with identical EF 1% and coverage 0.2 vs 1.0.
+
+Reported with it, one stratum per scaffold cluster: BEDROC (α = 100) and
+EF 1% with bootstrap CIs.
+
+Alongside it, **a regression, not bins** (stage 8). Every active gets u, the
+fraction of inactives it outranks. By the Mann-Whitney identity mean(u) is
+exactly the AUC, so u decomposes the metric already being reported. We
+regress u on the ligand's chemical features across all actives at once, and a
+coefficient is read in AUC units per 1 SD of the feature. Bootstrap over
+actives, 2000 replicates, 95% percentile intervals, no p-values.
+
+Why not bins for these: ~102 actives split three ways is ~34 a bin, anything
+under 20 actives gets dropped, the cut points (cLogP terciles) are not
+chemical boundaries, and a bin can only show a step where the question is a
+trend. The regression uses every active. (susu, 2026-12-06.)
+
 ## Stratification features
 
-Nine features, fixed. Bins are right-open. Absolute edges are written out;
+Two tiers, fixed. Bins are right-open. Absolute edges are written out;
 quantile edges are terciles **of the active set only**, computed before any
 metric is evaluated.
 
-| Feature | Edge rule | Bins |
-|---|---|---|
-| `formal_charge` | absolute | < 0, neutral, > 0 |
-| `hbd` | absolute | 0–1, 2–3, ≥ 4 |
-| `hba` | absolute | 0–3, 4–6, ≥ 7 |
-| `rot_bonds` | absolute | 0–3, 4–6, ≥ 7 |
-| `aromatic_rings` | absolute | 0–1, 2, ≥ 3 |
-| `heavy_atoms` | active terciles | 3 bins |
-| `clogp` (Crippen) | active terciles | 3 bins |
-| `tpsa` | active terciles | 3 bins |
-| `scaffold_cluster` | Bemis–Murcko scaffold, Morgan r=2/2048, Butina at Tanimoto distance 0.4 | clusters with ≥ 20 actives, rest pooled as `scaffold_other` |
+**BINNED (stage 7) — one feature, because there the grouping *is* the question:**
+
+| Feature | Rule |
+|---|---|
+| `scaffold_cluster` | Bemis–Murcko scaffold, Morgan r=2/2048, Butina at Tanimoto distance 0.4; clusters with ≥ 20 actives, rest pooled as `scaffold_other` |
+
+**REGRESSED (stage 8) — predictors of the per-active AUC contribution:**
+
+| Feature | Rule |
+|---|---|
+| `pharm_features` | how many of the pharmacophore query's feature families (Donor / Acceptor / Aromatic / Hydrophobe / PosIonizable / NegIonizable) a ligand can present at all — a 2D necessary condition, not a 3D match; entered as a count |
+| `target_motif` | the target's literature recognition motif as SMARTS, declared in `features.TARGET_MOTIFS` before any data was downloaded. ESR1_ant: phenol + basic amine, phenol alone, basic amine alone, none. Entered as dummies with the largest bin as the reference level. **These SMARTS are my reading of the medicinal chemistry, not data-derived — review them before the run, then freeze them.** |
+| `formal_charge` | motif-adjacent for ESR1 antagonists, where the basic side chain is part of the recognition element |
+
+and the bulk properties, which are a falsification check rather than a result:
+
+`hbd`, `hba`, `rot_bonds`, `aromatic_rings`, `heavy_atoms`, `clogp`
+(Crippen), `tpsa`.
+
+LIT-PCBA property-matches its actives and inactives, so these are expected to
+show **little** dependence. A large effect in a SECONDARY feature is evidence
+of a leak in that matching or in our subsampling, not evidence of chemistry.
+That is the whole reason they are still computed.
 
 Rules that go with them:
 
-- A bin is analysed only with **≥ 20 actives and ≥ 20 inactives**. Bins below
-  that are merged with the neighbour to their right (left, for the last bin);
-  if the merged bin still falls short, the feature is reported as underpowered
-  and no metric is computed for it.
+- A scaffold cluster is analysed only with **≥ 20 actives**; thinner clusters
+  are pooled into `scaffold_other`. If fewer than two clusters survive, the
+  coverage result is reported as weak rather than as a finding.
+- In the regression: a feature that is constant across the actives is dropped
+  and named. If the design matrix is rank-deficient, the joint fit is **not
+  identified** and is not reported at all — only the univariate column. The
+  condition number is printed so collinear joint coefficients can be
+  distrusted on sight.
+- Motif dummies need ≥ 5 actives in a level; thinner levels are not entered.
 - **Stratum definition**: a bin's actives are compared against *that bin's
   inactives*, with the ranking recomputed inside the stratum. This preserves
   LIT-PCBA's property matching. Comparing a bin's actives against the whole
   inactive pool would let any property shared by the bin's actives and its
   inactives masquerade as enrichment.
-- **Scaffold clusters are the one stated exception**: inactives are not
+- **Scaffold clusters**: inactives are not
   clustered, because LIT-PCBA inactives are property-matched but share no
   scaffold series with the actives, so assigning them to an active's cluster
   would invent a grouping. Each cluster is compared against the full inactive
   pool. Because every metric is normalised by the stratum's own baseline hit
   rate, clusters remain comparable to each other.
 - **This analysis is exploratory**, and is labelled as such in the write-up.
-  Point estimates with bootstrap CIs, no hypothesis tests. With 9 features ×
-  ~3 bins × 4 methods, any test would need a multiplicity correction that
-  ~100–300 actives cannot support. A bin is called interesting only when its
-  interval does not overlap the all-ligand interval for the same method.
-- **Expectation on record**: because LIT-PCBA actives and inactives are
-  property-matched, the property features (`hbd`, `hba`, `clogp`, `tpsa`,
-  `heavy_atoms`, `rot_bonds`) are expected to show *little* dependence. If a
-  large effect appears there, the first hypothesis is a leak in the matching
-  or in the subsampling, not chemistry. `formal_charge` and
-  `scaffold_cluster` are the two where a real effect is plausible.
+  Point estimates with bootstrap CIs, no hypothesis tests. With 11 features ×
+  ~3 bins × up to 8 methods, any test would need a multiplicity correction
+  that ~100 actives cannot support. A bin is called interesting only when its
+  interval does not overlap the all-ligand interval for the same method. The
+  coverage comparison is the one result stated as a finding.
+- **Expectation on record**: with ~102 actives for ESR1_ant, few scaffold
+  clusters will clear 20 actives — possibly only two. If so, the coverage
+  result is weak, and that is a property of the target's active count, not a
+  finding about any method. Saying so now stops it from being reported later
+  as though it were a result.
+
+## Dataset redundancy (added 2026-12-06, after arXiv 2507.21404)
+
+The redundancy paper's train/validation leakage findings do not apply here --
+we use the full active and inactive sets and never the authors' split -- but
+three things do, and one threatens the headline.
+
+**Fixed now:**
+
+- **Exact-duplicate removal.** Done upstream: `litpcba.py prepare` collapses
+  duplicate canonical SMILES within each class, keeps the lowest id by string
+  sort, and writes every dropped id with its survivor to
+  `dropped_duplicates.tsv`, with the counts and the rule in `manifest.json`
+  (data thread, commit 6f83882). Duplicate actives are perfectly correlated
+  and inflate EF at small cuts. Stage 5 will warn if duplicates survive into
+  the scores table anyway.
+
+  The paper's intra-set redundancy counts (15 actives, 2,945 inactives) are
+  for its *training* split and are cited here only as motivation. Our own
+  counts come from the inventory when it runs; no data is downloaded yet.
+- **Every claim is relative, on one identical ligand set.** No comparison to
+  published absolute EF or AUC values for LIT-PCBA, by anyone, including the
+  LIT-PCBA authors. Our numbers answer "which of these methods did better on
+  this exact set", and nothing else.
+- **Cluster-corrected EF, reported beside the raw EF.** One hit counted per
+  cluster:
+  `EF_cluster = (clusters_found_in_cut / k) / (clusters_total / n)`
+  where k is the cut size. This is the same quantity as the scaffold-coverage
+  headline, expressed in EF units, so the two sections report one measure and
+  not two.
+- **Template-analog-cluster-excluded coverage.** The pharmacophore query is
+  built from the co-crystal template ligand, so if the actives include a
+  redundant analog series around that template, the query is being scored on a
+  set tilted in its favour.
+
+  Rule, fixed now rather than after seeing the numbers: a cluster is a
+  *template-analog cluster* if it contains at least one active with
+  ECFP2-4096 Tc >= 0.85 to the template ligand. Coverage is reported twice,
+  always: over all clusters, and with every template-analog cluster removed.
+  The output names the excluded clusters, the template's nearest active and
+  that Tc.
+
+  This is deliberately not "the template's own cluster". The template need not
+  be in the actives set at all -- it is the co-crystal ligand -- so cluster
+  membership may be undefined, and a tilted series is a set of analogs of the
+  template rather than one molecule. If no cluster qualifies, the excluded
+  number equals the raw number and the output says so explicitly; that is an
+  outcome, not a missing result.
+
+  The excluded number is what any pharmacophore-vs-docking claim rests on.
+
+  **Noted, because it cuts both ways:** the receptor is the co-crystal
+  structure of that same template ligand, so docking is tilted toward
+  template-like actives too, through an induced-fit pocket rather than through
+  a query. Excluding template-analog clusters therefore removes a shared
+  advantage, not just the pharmacophore's. It also shrinks an already small
+  cluster set, and with ~102 actives it may leave too few clusters to compare.
+  If that happens, the honest report is that the comparison cannot be made on
+  this target, not a number computed on one surviving cluster.
+
+**Stated as a limitation, not fixed:**
+
+- With ~102 actives, few clusters clear 20 actives, possibly two. Coverage over
+  two clusters takes three values. That is a weak instrument and is reported as
+  such; it is not evidence of equivalence between methods.
+- The paper concludes LIT-PCBA "does not measure a model's ability to recover
+  novel chemotypes". Our headline is a chemotype-recovery measure, so the
+  framing is deliberately narrower: **which method recovers more of the
+  chemotypes present in this set.** Never that any method recovers novel
+  chemotypes.
+
+**Clustering threshold, settled 2026-12-06.** ECFP2-4096 Tc >= 0.85 is the
+headline, with Tc >= 0.6 reported as a sensitivity line, and both are declared
+here rather than chosen later. The paper uses two thresholds for two different
+things: Tc >= 0.6 for analog *leakage* between its train and validation splits
+(the 323 ALDH1 pairs), and Tc >= 0.85 or MCS >= 0.9 for analog *redundancy
+within* a set. We are correcting intra-set redundancy among the actives, so
+0.85 is the matching definition; 0.6 would merge genuinely distinct series and
+understate chemotype coverage. (I had mis-attributed 0.6 to the redundancy
+analysis; corrected by the data thread.)
+
+Scaffold coverage in the code currently clusters Bemis-Murcko scaffolds with
+Butina at Tanimoto distance 0.4, which is a third definition. It will be moved
+onto the ECFP2-4096 Tc >= 0.85 clustering so that coverage, the
+cluster-corrected EF and the redundancy correction all count the same series.
 
 ## Things deliberately NOT pre-registered
 
@@ -90,20 +230,47 @@ subsample size, the receptor template, the docking box, GNINA exhaustiveness,
 and the pharmacophore definition. Each of those is decided on
 method-development grounds and recorded with the run, not with the statistics.
 
-## Open, needs a decision before locking
+## Still open
 
-1. **Is EF 1% the right primary metric** given ~100 actives for ESR1_ant?
-   At 100 actives in a 10k library, the 1% cut is 100 ligands and EF 1% is
-   capped at 100 — fine. At 300 actives in a 10k library the cap is ~33. Both
-   workable; just stating the ceiling matters, and the code prints it.
-2. **BEDROC α = 20** is the literature default (80% of the weight in the top
-   8%). With a 10k library that is the top 800 ligands, which is far more than
-   anyone would buy. α = 100 (top ~1.6%) may match the real use better. Pick
-   one now; reporting both post hoc defeats the point.
-3. **`cnn_vs`** (CNNscore × CNNaffinity) is in the code because GNINA emits
-   it. The project question names three scores. Keep it as a fourth method or
-   drop it?
-4. **Pharmacophore score column**: if pharmit gives a usable per-hit score
-   (RMSD to the query), the screen is ranked and gets AUC/BEDROC too.
+1. **Pharmacophore score column**: if pharmit gives a usable per-hit score
+   (RMSD to the query), the screen is ranked and gets AUC and BEDROC too.
    Otherwise it is a set and only recall / precision / EF_screen are defined.
-   Which it will be is unknown until the screen runs.
+   Which it will be is unknown until the screen runs, and the code already
+   handles both without faking the first, so leaving this open biases nothing.
+
+## Scope
+
+ESR1_ant only. No Boltz. (susu, 2026-12-06.)
+
+## Decision log
+
+- 2026-12-06, susu: BEDROC α = 100 is the headline metric; EF 1% is reported
+  alongside with its ceiling shown, not as the headline; `cnn_vs` is dropped
+  from the headline comparison but still computed and tabulated. Decided
+  before any LIT-PCBA data was downloaded.
+- 2026-12-06, susu: the project is steered toward the pharmacophore side. The
+  question is whether the methods find chemically relevant motifs, framed as
+  structure-to-*enrichment* — LIT-PCBA has binary labels and no potencies, so
+  SAR in the literal sense is not available in this data. The stratified
+  analysis becomes the primary result and the all-ligand GNINA comparison
+  stays intact but secondary.
+- 2026-12-06, susu: scope is ESR1_ant only, no Boltz.
+- 2026-12-06, susu: the chemical-property features move from bins to a
+  regression on the per-active AUC contribution (stage 8). Scaffold clusters
+  stay binned. Reason: binning ~102 actives three ways discards most of the
+  power and can only detect a step, not a trend.
+- 2026-12-06: the ESR1 phenol SMARTS was corrected from "-OH on an isolated
+  benzene ring" to "-OH on any aromatic carbon" (`[OX2H]c`). The strict
+  version missed every fused phenol, **including estradiol's own** — the
+  thing the motif is meant to describe — and fused phenols are common across
+  ER ligands. Verified against estradiol, 4-OH-tamoxifen, raloxifene,
+  genistein and a tetrahydrochrysene-type phenol; plain tamoxifen correctly
+  does not match. This is a bug fix to a pattern that did not do what this
+  document said it did, made before any real data existed. Revert it if the
+  chemistry judgement goes the other way.
+- 2026-12-06: as a consequence of the direction change, the feature list was
+  reorganised, and scaffold coverage was added as the headline metric. **This
+  edit was made before any LIT-PCBA file was downloaded and before any metric
+  had ever been computed on real data** — the only runs so far are on the
+  synthetic fixture. Nothing here could have been chosen with results in
+  view. No further edits to `features.py` after the data lands.

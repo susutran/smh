@@ -30,7 +30,9 @@ import numpy as np
 SEED = 61453          # same seed as the GNINA runs, for no deeper reason
 N_BOOT = 2000
 EF_FRACTIONS = (0.005, 0.01, 0.05)
-BEDROC_ALPHA = 20.0   # Truchon & Bayly default: ~80% of weight in the top 8%
+BEDROC_ALPHA = 100.0  # ~80% of the weight in the top 1.6%; see PREREG.md.
+                      # NOT the Truchon & Bayly default of 20 (top 8% = 800 of
+                      # a 10k library, far more than anyone would ever buy).
 
 
 # ---------------------------------------------------------------- score prep
@@ -301,3 +303,79 @@ def prefilter_rank(is_hit, dock_scores, miss_value=None):
     out[~is_hit] = floor
     out[np.isnan(out)] = floor          # hits that failed to dock
     return out
+
+
+# -------------------------------------------------- motif / scaffold coverage
+
+def cluster_coverage(scores, labels, cluster_tags, fraction=0.01,
+                     exclude=()):
+    """How many distinct active series a method pulls into its top `fraction`.
+
+    This is the "does it find chemically relevant motifs" measure, and it is
+    not EF. A method that returns 40 actives from one scaffold series has
+    found one motif; a method that returns 20 across six series has found six,
+    and for a real screen the second is worth more.
+
+    Returns a dict:
+        clusters_total      distinct clusters among all actives
+        clusters_found      distinct clusters among the actives in the cut
+        clusters_possible   most a perfect ranking could reach at this cut
+        coverage            clusters_found / clusters_total
+        coverage_vs_best    clusters_found / clusters_possible
+        actives_in_cut      for context -- coverage without this is unreadable
+
+    `exclude` drops cluster tags from both the numerator and the denominator,
+    for the template-analog correction: those series are not evidence about a
+    method, because both the query and the receptor came from the template.
+    """
+    scores = np.asarray(scores, dtype=float)
+    labels = np.asarray(labels).astype(bool)
+    tags = np.asarray(cluster_tags, dtype=object)
+    n = scores.size
+    k = int(np.ceil(fraction * n))
+
+    exclude = set(exclude)
+    all_tags = {t for t, a in zip(tags, labels)
+                if a and t is not None and t not in exclude}
+    order = np.argsort(-scores, kind="stable")[:k]
+    found = {tags[i] for i in order
+             if labels[i] and tags[i] is not None and tags[i] not in exclude}
+    n_act_cut = int(labels[order].sum())
+    possible = min(k, len(all_tags))
+    return {
+        "clusters_total": len(all_tags),
+        "clusters_found": len(found),
+        "clusters_possible": possible,
+        "coverage": len(found) / len(all_tags) if all_tags else np.nan,
+        "coverage_vs_best": len(found) / possible if possible else np.nan,
+        "actives_in_cut": n_act_cut,
+        "clusters_excluded": len(exclude),
+        "ef_cluster": ((len(found) / k) / (len(all_tags) / n)
+                       if all_tags and k else np.nan),
+    }
+
+
+# ------------------------------------------- per-active decomposition of AUC
+
+def active_auc_contributions(scores, labels):
+    """Per-active share of the AUC: fraction of inactives each active beats.
+
+    u_i = (inactives ranked below active i) / n_inactives, ties counting 0.5.
+    By the Mann-Whitney identity mean(u) == auc(scores, labels) exactly, so
+    this is a decomposition of the global metric, not a new one. That is what
+    makes it worth regressing on: a coefficient says how much of the AUC a
+    feature moves, in the AUC's own units.
+
+    Returns (u, idx_actives) with u aligned to idx_actives.
+    """
+    scores = np.asarray(scores, dtype=float)
+    labels = np.asarray(labels).astype(bool)
+    idx_a = np.flatnonzero(labels)
+    inact = scores[~labels]
+    n_i = inact.size
+    if n_i == 0 or idx_a.size == 0:
+        return np.full(idx_a.size, np.nan), idx_a
+    order = np.sort(inact)
+    below = np.searchsorted(order, scores[idx_a], side="left")
+    equal = np.searchsorted(order, scores[idx_a], side="right") - below
+    return (below + 0.5 * equal) / n_i, idx_a
