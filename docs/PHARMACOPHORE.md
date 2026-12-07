@@ -5,8 +5,13 @@ why, and every point where I guessed. Written 2026-12-06, before any
 LIT-PCBA data was downloaded and before any enrichment number existed.
 
 Scripts: `src/pharm_library.py`, `src/pharm_query.py`, `src/pharm_hits.py`,
-`src/pharm_conformers.py`. Jobs: `sbatch/pharm_conformers.sbatch`,
+`src/pharm_conformers.py`, `src/pharm_match.py`. Jobs:
+`sbatch/pharm_conformers.sbatch`, `sbatch/pharm_match.sbatch`,
 `sbatch/pharm_screen.sbatch`.
+
+**REVISED 2026-12-07: the screen no longer runs pharmit.** Section 1 is kept
+as the record of a decision that turned out not to work. Read **section 9**
+for what actually runs.
 
 ---
 
@@ -475,3 +480,136 @@ introduce" about the cascade. Write it as a replication, name both papers in
 the introduction, and compare the numbers to theirs if the targets overlap.
 Being asked "isn't this PharmacoForge?" in a viva and having the citation
 ready is a much better position than not having noticed.
+
+---
+
+## 9. REVISED 2026-12-07: the screen is `pharm_match.py`, not pharmit
+
+### What happened
+
+`pharmitserver -cmd dbcreate` aborts with SIGABRT (exit 134) and prints
+nothing. Established by `containers/pharmit_smoke.sh` on cc-login1:
+
+- It aborts on the full 5,580-record chunk **and** on a 5-molecule,
+  78-line input, so the input data is not the cause.
+- It aborts on the NFS repo filesystem **and** on node-local `/tmp`, so the
+  filesystem is not the cause.
+- The same binary, same invocation, prints its own usage error
+  ("Need to specify location of database directory to be created") when
+  `-dbdir` is omitted. So the binary runs, dynamic linking is fine, and
+  argument parsing works.
+
+That leaves the 2016 binary itself or the environment it runs in on a modern
+kernel. Candidates never ruled out: host environment variables leaking into
+the container, OpenBabel 2.3.2 plugin resolution, and
+`libtcmalloc_minimal`'s interaction with a modern kernel's memory layout.
+
+### The judgment call
+
+Stopped. Chasing it further is a bet on a ten-year-old binary with no
+upstream support, inside a 48-hour budget, with every alternative path
+already written. One diagnostic command is left for susu to run if they want
+the answer for the write-up (section 9.4), but nothing depends on it.
+
+### 9.1 What `pharm_match.py` is
+
+An independent implementation of a pharmit-style pharmacophore search, in
+RDKit, running in the `prep.sif` that already works. It reads the same
+pharmit-format query JSON and writes the same `ligand_id,rmsd` CSV, so
+`pharm_hits.py` and `6evaluate.py` are unchanged.
+
+It reimplements, using pharmit's own published definitions:
+
+- **features** are the SMARTS matches from pharmit's `pharmarec.cpp`,
+  already transcribed verbatim in `pharm_query.py`'s `PHARMIT_SMARTS`, each
+  positioned at the centroid of its matched atoms;
+- **acceptance** is pharmit's criterion, not a global RMSD cutoff: a
+  molecule matches when some assignment of its features to the query points,
+  one per point and of that point's type, can be rigidly superposed so that
+  **every** matched feature lands inside its own query point's tolerance
+  radius (Aromatic 1.1, Donor/Acceptor 0.5, ion 0.75 A);
+- **the score** is the RMSD of that superposition, lower better, the same
+  quantity pharmit writes into its `rmsd` SD property;
+- **conformers** are searched independently and each molecule keeps its best,
+  so the stage still depends on `pharm_conformers.py`.
+
+The search is exhaustive over feature tuples with an exact distance-geometry
+prefilter (`|d_ij(mol) - d_ij(query)| <= r_i + r_j`, which can never reject a
+tuple that would have passed). For a 3-point query that is not an
+approximation: three non-collinear points determine the superposition, so
+there is nothing to search beyond the choice of tuple. No heuristic, no
+random restarts, no optimiser. Superposition is Kabsch with the reflection
+corrected, so an enantiomer cannot match by mirroring.
+
+### 9.2 What it does NOT have, and the cost
+
+- **It is not pharmit, and the write-up must not call it pharmit.** The
+  honest sentence is: "an independent implementation of a pharmit-style
+  three-point pharmacophore search, using pharmit's published feature
+  definitions and tolerance radii". Citing pharmit for the definitions is
+  correct; citing it for the software is not.
+- No triplet-index database. That is pharmit's speed optimisation, not a
+  difference in result, and it does not matter here: the ESR1_ant library
+  (~3,900 ligands x 20 conformers) screens in under a minute.
+- No feature direction vectors. Irrelevant for this query, which sets
+  `vector_on: 0` on every point, but the script warns loudly if a query ever
+  turns one on.
+- No shape constraints and no exclusion spheres. Neither is in our query.
+- `Hydrophobic` query points are refused. pharmit merges rings and branched
+  terminals into single points across fifteen patterns, and a point placed on
+  one of those would not mean the same thing here. Our query has none.
+- Numbers from this and numbers from pharmit's hosted server must never be
+  pooled.
+
+### 9.3 Controls, all passing (`src/tests/test_pharm_match.py`)
+
+Run with `python3 src/tests/test_pharm_match.py`. No cluster needed.
+
+1. **Tautology check.** The template ligand in its crystal coordinates
+   matches its own query at **0.0001 A**. Weak, but a broken matcher fails it.
+2. **Positive control, the real one.** Raloxifene (**0.13 A**) and
+   4-hydroxytamoxifen (**0.23 A**), both generated from SMILES with no
+   knowledge of the crystal frame, match. These are known ER antagonists
+   carrying the same cation/phenol/aryl triad, so this is evidence the
+   matcher finds the motif rather than the template file.
+3. **Negative control.** Benzene, a phenol-ether with no cation, and two
+   molecules whose features are held too close together are all rejected.
+
+One control changed sides and is worth reporting. `Oc1ccc(cc1)CCOCC[NH+]1CCCC1`
+was written as a negative control and matched at **0.70 A** -- correctly, its
+chain does reach 10.4 A. So a three-point query is a motif, not a shape, and
+small flexible molecules satisfy it. **The precision ceiling of this arm is
+set by the query having three points, not by the implementation.** This was
+already the prediction in section 4 ("expect the pharmacophore arm to lose");
+it is now measured rather than asserted.
+
+### 9.4 The one diagnostic left for pharmit, if the answer is wanted
+
+`stdbuf` outside the container cannot work: it `LD_PRELOAD`s the host's
+`libstdbuf.so`, which does not exist in the Ubuntu 14.04 rootfs. The rootfs
+has its own at `usr/lib/coreutils/libstdbuf.so`, so stdbuf must be invoked
+**inside**. `--cleanenv` tests the host-environment hypothesis at the same
+time. There is no gdb in the rootfs.
+
+```bash
+apptainer exec --cleanenv --bind $PWD:$PWD containers/pharmit-rootfs \
+    stdbuf -oL -eL pharmitserver -cmd dbcreate \
+    -dbdir /tmp/pdbtest -in <a-tiny-sdf> 2>&1 | tail -40
+```
+
+If that still prints nothing, the abort is before any output and the next
+step would be a core-dump backtrace, which this rootfs cannot produce. Stop
+there.
+
+### 9.5 Wiring
+
+```
+pharm_conformers.py  ->  out/pharm/<T>_confs_*.sdf
+pharm_match.py       ->  out/pharm_hits_<T>.csv   (ligand_id,rmsd)
+6evaluate.sbatch     ->  reads the header, picks direction `lower`
+```
+
+`sbatch/6evaluate.sbatch` already recognises an `rmsd` column, so nothing
+downstream changes. `pharm_hits.py` is still the right tool if the hosted
+pharmit server is ever used instead; it is not needed on this path, because
+`pharm_match.py` writes the contract directly.
