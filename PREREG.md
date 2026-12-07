@@ -263,6 +263,32 @@ project's question is the comparison between methods *within* a target, where
 the ratio cancels. The consequence, stated rather than hidden: a cross-target
 EF comparison is not like-for-like and no claim will rest on one.
 
+**Template-analog result for ESR1_ant, 2026-12-06: a null.** The 1xp1 template
+(raloxifene-like, kept in its physiological +1 form) has a nearest-active ECFP2
+Tanimoto of 0.286 and a median of 0.123. **Zero** actives reach 0.85, and zero
+reach the 0.6 sensitivity line. So no cluster qualifies as template-analog, the
+exclusion changes nothing on this target, and corrected coverage equals raw
+coverage. Stage 7 reports that in the headline block rather than printing two
+identical columns.
+
+Two things follow, and both are recorded here **before** any screening result
+exists:
+
+- **This makes the pharmacophore arm harder, not easier.** The query is built
+  from a chemotype that is absent from the active set, so low recall is the
+  expected outcome and is not evidence that pharmacophore screening does not
+  work. If the pharmacophore arm underperforms docking on this target, the
+  first explanation is the template, not the method.
+- **The null is 2D only.** It rules out an analog confound as ECFP2 measures
+  it. It does not establish that no active resembles the template in shape or
+  in pharmacophoric arrangement -- and the docking receptor is still the pocket
+  conformation that this template induced. So the claim is "no 2D analog
+  confound", not "no template confound". A shape-level check would need 3D
+  overlays we are not doing.
+
+The same check must be run for MAPK1 if that target is added: a null on one
+target implies nothing about the other.
+
 **Stated as a limitation, not fixed:**
 
 - With ~102 actives, few clusters clear 20 actives, possibly two. Coverage over

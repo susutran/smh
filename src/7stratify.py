@@ -190,13 +190,40 @@ def cluster_sets(df, labels, args):
             template, smiles, tags, fps, keep, tc) if template else (
             set(), None, float("nan"), None)
         sub = []
-        if template is not None:
+        status = []
+        if template is None:
+            status.append("template-analog exclusion: NOT APPLIED -- no "
+                          "template ligand was given, so these numbers still "
+                          "carry whatever advantage the template confers.")
+        else:
             sub.append(f"nearest active to the template: Tc {near_tc:.3f} "
                        f"in {near_tag} ({near_smi})")
             if excluded:
+                status.append(
+                    f"template-analog exclusion: APPLIED at Tc >= {tc:.2f}. "
+                    f"{len(excluded)} cluster(s) removed from every method's "
+                    f"coverage: {', '.join(sorted(excluded))}. Nearest active "
+                    f"to the template is Tc {near_tc:.3f}.")
                 sub.append(f"template-analog clusters excluded: "
                            f"{', '.join(sorted(excluded))}")
             else:
+                status.append(
+                    f"template-analog exclusion: NOT APPLIED at Tc >= {tc:.2f} "
+                    f"-- NO active reaches that similarity to the template "
+                    f"(nearest {near_tc:.3f}). The template is not a member of "
+                    f"the active series, so there is no analog confound to "
+                    f"correct and corrected coverage would equal the raw "
+                    f"number. The corr=yes rows are omitted rather than "
+                    f"printed twice. This is a result: it makes the "
+                    f"pharmacophore arm HARDER, since the query comes from a "
+                    f"chemotype that is absent from the actives.")
+                status.append(
+                    "  Caveat: this is a 2D fingerprint null. Low ECFP2 "
+                    "similarity does not establish that no active resembles "
+                    "the template in SHAPE or pharmacophoric arrangement, and "
+                    "the docking receptor is still the pocket conformation "
+                    "that template induced. The 2D confound is ruled out; a "
+                    "shape-level one is not.")
                 sub.append(f"no cluster holds an active with Tc >= {tc:.2f} to "
                            f"the template, so corrected coverage equals the raw "
                            f"number -- that is a result, not a missing value")
@@ -207,7 +234,7 @@ def cluster_sets(df, labels, args):
                        f"this target. Do not read the coverage column as a tie.")
         print(f"[{tag}] {n_clusters} analog clusters, {len(excluded)} excluded",
               flush=True)
-        out.append((tag, tc, tags, excluded, sub))
+        out.append((tag, tc, tags, excluded, sub, status))
     return out, notes
 
 
@@ -245,7 +272,7 @@ def main():
 
     # --- headline: analog-cluster coverage ---------------------------------
     cov_rows = []
-    for tag, tc, tags, excluded, sub in sets:
+    for tag, tc, tags, excluded, sub, _status in sets:
         notes.extend(f"[{tag}] {x}" for x in sub)
         for name, sc in ranked.items():
             for corrected in (False, True):
@@ -321,7 +348,7 @@ def main():
             "thresholds": [{"label": t, "tc": tc,
                             "n_clusters": len({x for x in tags if x}),
                             "excluded": sorted(exc)}
-                           for t, tc, tags, exc, _ in sets],
+                           for t, tc, tags, exc, _, _s in sets],
             "target": args.target,
             "features": {n: {"edges": bins[n][3], "bins": bins[n][1],
                              "analysed": bins[n][2],
@@ -345,6 +372,11 @@ def main():
              "are analogs of the template, whose advantage both the query and",
              "the receptor share.",
              ""]
+    for tag, _tc, _tags, _exc, _sub, status in sets:
+        for line in status:
+            lines.append(f"[{tag}] {line}" if not line.startswith("  ")
+                         else line)
+    lines.append("")
     hdr = (f"{'threshold':<10}{'corr':<6}{'method':<20}{'found':>7}"
            f"{'total':>7}{'coverage':>10}{'vs_best':>9}{'EF_cluster':>12}"
            f"{'act_in_cut':>12}")
