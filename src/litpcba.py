@@ -288,6 +288,18 @@ def cmd_prepare(args):
         tdir = out_root / name
         tdir.mkdir(parents=True, exist_ok=True)
 
+        # NOTE ON FORMAT -- this bit the project once, read it.
+        # The files written here are NOT in LIT-PCBA's layout. LIT-PCBA's raw
+        # active.smi / inactive.smi are headerless "<SMILES> <SID>". The
+        # prepared files below are "<sid>\t<SMILES>\t<label>" WITH a header,
+        # so:
+        #   * column 0 is the SID, not the SMILES. A positional read such as
+        #     line.split()[0] silently hands an integer to RDKit, which
+        #     returns None for every row without raising.
+        #   * `wc -l actives.smi` is n_actives + 1. The extra line is the
+        #     header, not a count disagreement with labels.csv.
+        # Read these through features.read_id_smiles / find_smiles_mapping,
+        # which resolve columns by header name, never by position.
         def write_smi(path, rows, label):
             with open(path, "w") as fh:
                 fh.write("sid\tSMILES\tlabel\n")

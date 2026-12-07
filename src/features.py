@@ -522,6 +522,12 @@ def find_smiles_mapping(target, repo_root="."):
 
     The per-class files are merged when neither labels.csv nor screen.smi
     works, since actives.smi alone covers only part of the library.
+
+    Every candidate is read by HEADER NAME, never by column position. The
+    prepared .smi files are "<sid>\tSMILES\tlabel" with a header, which is
+    the opposite column order from LIT-PCBA's own headerless
+    "<SMILES> <SID>" inputs -- a positional read of a prepared file yields
+    SIDs where SMILES are expected and produces nulls without raising.
     """
     from pathlib import Path as _P
     base = _P(repo_root) / "data" / "litpcba" / "prepared" / str(target)
