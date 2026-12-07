@@ -230,10 +230,19 @@ def main():
     if not deltas.empty:
         lines += ["", f"paired differences vs {args.baseline} "
                       f"(CI excluding 0 = a real difference on these ligands):"]
+        lines.append(f"  BEDROC alpha={enrich.BEDROC_ALPHA:g} is the "
+                     f"pre-registered headline, so it is printed first.")
         for _, r in deltas.iterrows():
             lines.append(f"  {r['method']:<18} "
-                         f"dAUC {r['d_auc']:+.3f} [{r['d_auc_lo']:+.3f},{r['d_auc_hi']:+.3f}]   "
-                         f"dEF1% {r['d_ef1']:+.2f} [{r['d_ef1_lo']:+.2f},{r['d_ef1_hi']:+.2f}]")
+                         f"dBEDROC {r['d_bedroc']:+.3f} "
+                         f"[{r['d_bedroc_lo']:+.3f},{r['d_bedroc_hi']:+.3f}]   "
+                         f"dAUC {r['d_auc']:+.3f} "
+                         f"[{r['d_auc_lo']:+.3f},{r['d_auc_hi']:+.3f}]")
+            lines.append(f"  {'':<18} "
+                         f"dEF1%   {r['d_ef1']:+.2f} "
+                         f"[{r['d_ef1_lo']:+.2f},{r['d_ef1_hi']:+.2f}]   "
+                         f"dEF5%   {r['d_ef5']:+.2f} "
+                         f"[{r['d_ef5_lo']:+.2f},{r['d_ef5_hi']:+.2f}]")
 
     summary = "\n".join(lines)
     args.output.with_name(args.output.name + "_summary.txt").write_text(summary + "\n")
