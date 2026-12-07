@@ -188,13 +188,34 @@ def cluster_sets(df, labels, args):
         thresholds.append(("tc%.2f" % args.tc_sensitivity, args.tc_sensitivity))
 
     for tag, tc in thresholds:
+        sub, status = [], []
         tags, fps, keep = features.analog_clusters(smiles, labels, tc)
         n_clusters = len({t for t in tags if t is not None})
+
+        # Cluster size distribution. Without it, a coverage table where every
+        # cluster is a singleton looks like a result instead of a degenerate
+        # metric: if no active has an analog, coverage can only count actives
+        # and it is EF under another name. Print it next to the number.
+        from collections import Counter as _C
+        sizes = _C(_C(t for t in tags if t is not None).values())
+        n_act_clustered = sum(k * v for k, v in sizes.items())
+        n_singletons = sizes.get(1, 0)
+        status.append(
+            f"cluster sizes at Tc >= {tc:.2f}: " +
+            ", ".join(f"{v} cluster(s) of {k}" for k, v in sorted(sizes.items()))
+            + f"  ({n_clusters} series from {n_act_clustered} actives)")
+        if n_act_clustered and n_singletons >= 0.9 * n_clusters:
+            status.append(
+                f"  WARNING: {n_singletons} of {n_clusters} series are "
+                f"singletons, so almost every active is its own series. "
+                f"Coverage then counts actives and nothing more -- it is EF "
+                f"under another name on this set, and a coverage difference "
+                f"between methods is an active-count difference. Treat the "
+                f"near-absence of analog series as the finding here, and do "
+                f"not present coverage as independent evidence.")
         excluded, near_tag, near_tc, near_smi = features.template_analog_clusters(
             template, smiles, tags, fps, keep, tc) if template else (
             set(), None, float("nan"), None)
-        sub = []
-        status = []
         if template is None:
             status.append("template-analog exclusion: NOT APPLIED -- no "
                           "template ligand was given, so these numbers still "
