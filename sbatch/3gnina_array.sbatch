@@ -37,6 +37,12 @@ GNINA_SIF="${SMH_GNINA_SIF:-$REPO/containers/gnina.sif}"
 NUM_MODES="${SMH_NUM_MODES:-9}"
 EXHAUSTIVENESS="${SMH_EXHAUSTIVENESS:-8}"
 SEED="${SMH_SEED:-61453}"
+# Pinned, NOT taken from SLURM_CPUS_PER_TASK: gnina partitions its search
+# across threads, so with a fixed seed the thread count is part of the result.
+# Reading it from the allocation would silently change the scores if a chunk
+# were resubmitted on a partition with a different --cpus-per-task, and the
+# whole comparison rests on every chunk of both targets being scored alike.
+CPU="${SMH_CPU:-4}"
 
 TARGET="${1:-}"
 if [[ -z "$TARGET" ]]; then
@@ -55,6 +61,27 @@ DONE="$OUT.done"
 
 mkdir -p "$OUT_DIR" "$REPO/logs"
 
+# The array range and the chunk count are set by two separate commands, and
+# nothing connects them. Submitting --array=0-7 against a 16-chunk split runs
+# tasks 0-7, writes their .done markers and looks entirely successful while
+# half the library is never docked -- so check them against each other.
+PREFIX="${SMH_CHUNK_PREFIX:-$REPO/out/chunks/$TARGET}"
+MANIFEST="${PREFIX}_manifest.json"
+if [[ -f "$MANIFEST" ]]; then
+    N_CHUNKS=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["n_chunks"])' \
+        "$MANIFEST" 2>/dev/null || echo "")
+    N_TASKS="${SLURM_ARRAY_TASK_COUNT:-}"
+    [[ -z "$N_TASKS" && -n "${SLURM_ARRAY_TASK_MAX:-}" ]] \
+        && N_TASKS=$(( SLURM_ARRAY_TASK_MAX + 1 ))
+    if [[ -n "$N_CHUNKS" && -n "$N_TASKS" && "$N_CHUNKS" != "$N_TASKS" ]]; then
+        echo "ERROR: the split made $N_CHUNKS chunks but this array has $N_TASKS tasks." >&2
+        echo "Resubmit with --array=0-$(( N_CHUNKS - 1 )) so every chunk is docked." >&2
+        exit 1
+    fi
+else
+    echo "WARNING: no $MANIFEST, so the array range is unchecked against the split." >&2
+fi
+
 for f in "$CHUNK" "$D/receptor.pdb" "$D/ligand.sdf" "$GNINA_SIF"; do
     [[ -f "$f" ]] || { echo "ERROR: not found: $f" >&2; exit 1; }
 done
@@ -72,7 +99,7 @@ echo "partition: ${SLURM_JOB_PARTITION:-?}"
 echo "chunk:     $CHUNK ($N_IN ligands)"
 echo "receptor:  $D/receptor.pdb"
 echo "out:       $OUT"
-echo "params:    num_modes=$NUM_MODES exhaustiveness=$EXHAUSTIVENESS seed=$SEED"
+echo "params:    num_modes=$NUM_MODES exhaustiveness=$EXHAUSTIVENESS seed=$SEED cpu=$CPU"
 echo "started:   $(date -Is)"
 
 # --nv or GNINA silently runs on CPU, ~50x slower, with output that looks fine.
@@ -91,18 +118,35 @@ apptainer exec --nv --bind "$REPO:$REPO" "$GNINA_SIF" \
         --num_modes "$NUM_MODES" \
         --exhaustiveness "$EXHAUSTIVENESS" \
         --seed "$SEED" \
-        --cpu "${SLURM_CPUS_PER_TASK:-4}" \
+        --cpu "$CPU" \
         "$@"
 RC=$?
 ELAPSED=$(( $(date +%s) - START ))
 
-N_POSES=$(grep -c '^\$\$\$\$' "$OUT" 2>/dev/null || echo 0)
-N_LIG=$(( N_POSES / NUM_MODES ))
+# grep -c prints 0 AND exits 1 on no match, so "|| echo 0" would make this
+# "0\n0" and the arithmetic below a syntax error. Take the first line only.
+N_POSES=$(grep -c '^\$\$\$\$' "$OUT" 2>/dev/null | head -1)
+N_POSES="${N_POSES:-0}"
+
+# Count DISTINCT ligand names, not poses/num_modes: gnina writes *up to*
+# num_modes poses and routinely fewer, so dividing undercounts the ligands.
+# Measured on a 100-ligand file averaging 8.0 poses each, poses/num_modes
+# gives 88 and fails the 90% gate below on a chunk that docked everything.
+# The title is the first line of the file and the line after every "$$$$".
+if [[ "$N_POSES" -gt 0 ]]; then
+    N_LIG=$(awk 'NR==1 || prev=="$$$$" {if ($0 != "") print} {prev=$0}' "$OUT" \
+        2>/dev/null | sort -u | wc -l)
+else
+    # No complete record, so there is no title to count; 1 would be the first
+    # line of a garbage file.
+    N_LIG=0
+fi
+N_LIG="${N_LIG:-0}"
 
 echo "exit_code:    $RC"
 echo "elapsed_s:    $ELAPSED"
 echo "poses_out:    $N_POSES"
-echo "ligands_out:  ~$N_LIG of $N_IN"
+echo "ligands_out:  $N_LIG of $N_IN (distinct names)"
 [[ $N_IN -gt 0 ]] && echo "s_per_ligand: $(awk -v e="$ELAPSED" -v n="$N_IN" 'BEGIN{printf "%.2f", e/n}')"
 
 if [[ $RC -ne 0 ]]; then
@@ -114,7 +158,7 @@ fi
 # crash -- but losing most of a chunk means something else went wrong, so
 # only a mostly-complete chunk is marked done.
 if [[ $N_IN -gt 0 && $N_LIG -lt $(( N_IN * 90 / 100 )) ]]; then
-    echo "FAILED: only ~$N_LIG of $N_IN ligands produced poses (<90%)." >&2
+    echo "FAILED: only $N_LIG of $N_IN ligands produced poses (<90%)." >&2
     echo "Not marking this chunk done. Inspect before resubmitting." >&2
     exit 1
 fi
@@ -122,7 +166,7 @@ fi
 {
     echo "target=$TARGET chunk=$IDX ligands_in=$N_IN ligands_out=$N_LIG"
     echo "poses=$N_POSES elapsed_s=$ELAPSED rc=$RC"
-    echo "num_modes=$NUM_MODES exhaustiveness=$EXHAUSTIVENESS seed=$SEED"
+    echo "num_modes=$NUM_MODES exhaustiveness=$EXHAUSTIVENESS seed=$SEED cpu=$CPU"
     echo "finished=$(date -Is) node=$(hostname)"
 } > "$DONE"
 
