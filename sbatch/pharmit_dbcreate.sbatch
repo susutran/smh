@@ -65,7 +65,7 @@ echo "=== smh pharmacophore P2a: pharmit dbcreate ==="
 echo "repo:      $REPO"
 echo "container: $PHARMIT_SIF"
 echo "target:    $TARGET"
-echo "inputs:    ${#IN_ARGS[@]} / 2 file(s)"
+echo "inputs:    $(( ${#IN_ARGS[@]} / 2 )) file(s)"
 echo "dbdir:     $DBDIR"
 echo "node:      $(hostname)"
 echo "started:   $(date -Is)"
@@ -92,11 +92,19 @@ if [[ -e "$DBDIR" ]]; then
     exit 1
 fi
 
-apptainer exec \
+# stdbuf -oL: pharmit writes progress to cout, which is BLOCK-buffered when
+# stdout is a SLURM file. Job 13039854 aborted and took its whole buffer with
+# it, so the log showed nothing and the failure could not be diagnosed from
+# it. Line-buffering costs nothing here and means an abort leaves evidence.
+#
+# No -nthreads: main.cpp reads NThreads only in handle_dbsearch_cmd. dbcreate
+# ignores it -- its own comment is "openbabel can't handled multithreaded
+# reading, so we actually have to fork off a process for each database" -- so
+# passing it was noise in the command that failed.
+stdbuf -oL -eL apptainer exec \
     --bind "$REPO:$REPO" \
     "$PHARMIT_SIF" \
-    pharmitserver -cmd dbcreate -dbdir "$DBDIR" "${IN_ARGS[@]}" \
-    -nthreads "${SLURM_CPUS_PER_TASK:-4}"
+    pharmitserver -cmd dbcreate -dbdir "$DBDIR" "${IN_ARGS[@]}"
 
 echo
 # `set -e` catches a non-zero exit, but check the product too: this binary
