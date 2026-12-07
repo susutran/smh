@@ -445,3 +445,33 @@ compound 15's pharmacophore.
 
 Per the rule in section 4, this query is screened once. If it is later
 revised, the write-up reports both and which came first.
+
+---
+
+## 8. Prior work this arm overlaps
+
+Found 2026-12-06, after the stage was built. Both should be cited, and the
+second changes how the result has to be framed.
+
+- **Flynn et al., PharmacoForge, *Frontiers in Bioinformatics* 2025.** From
+  the Koes group — pharmit's own authors — and it already does the
+  pharmacophore-prefilter-then-GNINA-dock cascade. So `pharm+vina`,
+  `pharm+cnnscore` and the rest are not a novel design; they are a
+  reimplementation of a published one.
+- **PharmacoNet, *Chemical Science* 2024.** Already compares pharmacophore
+  screening against docking on LIT-PCBA, which is this project's primary
+  comparison on this project's benchmark.
+
+What this does *not* undermine: nothing here was a claim of novelty. The
+project is a retrospective benchmark for a class, and the honest framing is
+that it reproduces a published comparison on a published benchmark with a
+pre-registered analysis — which is a legitimate thing to do and more than
+most reimplementations bother with. The pre-registration, the
+template-analog-excluded coverage metric, and the tie-aware treatment of an
+unranked hit set are where this adds anything.
+
+What it *does* undermine: any sentence of the form "we propose" or "we
+introduce" about the cascade. Write it as a replication, name both papers in
+the introduction, and compare the numbers to theirs if the targets overlap.
+Being asked "isn't this PharmacoForge?" in a viva and having the citation
+ready is a much better position than not having noticed.

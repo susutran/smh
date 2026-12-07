@@ -53,6 +53,11 @@ data/litpcba/**
 data/pharm/**
 !data/pharm/**/
 !data/pharm/**/manifest.json
+# The query is not data: it is the one free parameter of the
+# pharmacophore arm, and an unrecorded query makes the result
+# unfalsifiable. It must be committed with the run.
+!data/pharm/**/query.json
+!data/pharm/**/*.phar
 
 # Apptainer sandbox rootfs, e.g. containers/pharmit-rootfs -- 1.7 GB, and
 # rebuilt from the .def recipe. Excluded as a directory on purpose: nothing

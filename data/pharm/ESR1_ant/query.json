@@ -1,0 +1,40 @@
+{
+  "points": [
+    {
+      "name": "PositiveIon",
+      "x": 32.600,
+      "y": -4.042,
+      "z": 20.300,
+      "radius": 0.75,
+      "enabled": true,
+      "vector_on": 0,
+      "svector": null,
+      "minsize": "",
+      "maxsize": ""
+    },
+    {
+      "name": "HydrogenDonor",
+      "x": 25.010,
+      "y": -0.983,
+      "z": 26.658,
+      "radius": 0.5,
+      "enabled": true,
+      "vector_on": 0,
+      "svector": null,
+      "minsize": "",
+      "maxsize": ""
+    },
+    {
+      "name": "Aromatic",
+      "x": 27.530,
+      "y": -1.565,
+      "z": 27.631,
+      "radius": 1.1,
+      "enabled": true,
+      "vector_on": 0,
+      "svector": null,
+      "minsize": "",
+      "maxsize": ""
+    }
+  ]
+}
