@@ -222,17 +222,28 @@ def main():
     df = pd.read_csv(args.scores)
     df["ligand_id"] = df["ligand_id"].astype(str)
     if "smiles" not in df.columns:
-        src = args.smiles or features.find_smiles_source(
-            args.target, args.scores.parent.parent)
-        if src is None:
-            sys.exit("Error: the scores table has no smiles column, and no "
-                     "SMILES source was found under "
-                     "data/litpcba/prepared/<TARGET>/. Pass --smiles with any "
-                     "id/SMILES table (labels.csv, screen.smi, a .smi file or "
-                     "an id,smiles CSV).")
-        mapping = features.read_id_smiles(src)
-        if not mapping:
-            sys.exit(f"Error: no id/SMILES pairs readable from {src}")
+        report = []
+        if args.smiles:
+            mapping = features.read_id_smiles(args.smiles)
+            src = str(args.smiles)
+            if not mapping:
+                sys.exit(f"Error: no id/SMILES pairs in {args.smiles} "
+                         f"({features.sniffed_columns(args.smiles)}). It needs "
+                         f"an id column and a SMILES column; names and "
+                         f"delimiter are sniffed, and a headerless "
+                         f"'<id> <smiles>' or '<smiles> <id>' file works too.")
+        else:
+            mapping, src, report = features.find_smiles_mapping(
+                args.target, args.scores.parent.parent)
+            if not mapping:
+                for line in report:
+                    print(f"  tried {line}", file=sys.stderr)
+                sys.exit("Error: the scores table has no smiles column and no "
+                         "prepared file under data/litpcba/prepared/"
+                         f"{args.target}/ yielded id/SMILES pairs (see above). "
+                         "Pass --smiles with any id/SMILES table.")
+        for line in report:
+            print(f"  skipped {line}")
         df["smiles"] = [mapping.get(i) for i in df["ligand_id"]]
         n_missing = int(df["smiles"].isna().sum())
         print(f"smiles:  {src} ({len(mapping)} pairs"

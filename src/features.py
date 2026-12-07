@@ -496,16 +496,67 @@ def read_id_smiles(path):
     return out
 
 
-def find_smiles_source(target, repo_root="."):
-    """Where to look for SMILES when the scores table has none.
+def sniffed_columns(path):
+    """The header fields of a table, for an error message that is actually useful."""
+    try:
+        with open(path) as fh:
+            first = fh.readline().rstrip("\n")
+    except OSError as exc:
+        return f"unreadable ({exc})"
+    if not first:
+        return "empty file"
+    delim = "\t" if "\t" in first else ("," if "," in first else None)
+    parts = first.split(delim) if delim else first.split()
+    kind = {"\t": "tab", ",": "comma", None: "whitespace"}[delim]
+    return f"{kind}-delimited, first line: {[p.strip() for p in parts]}"
 
-    Returns the first existing path, or None. Ordered widest first: the labels
-    table and screen.smi cover every ligand, the per-class files only part.
+
+def find_smiles_mapping(target, repo_root="."):
+    """id -> SMILES for a target, trying every prepared file until one works.
+
+    Returns (mapping, description, report). An empty mapping means nothing
+    worked, and `report` says what was tried and what each file looked like --
+    a file that exists but carries no SMILES column is skipped, not fatal.
+    That distinction is the whole point: labels.csv exists for every target but
+    does not necessarily hold SMILES.
+
+    The per-class files are merged when neither labels.csv nor screen.smi
+    works, since actives.smi alone covers only part of the library.
     """
     from pathlib import Path as _P
-    root = _P(repo_root)
-    for rel in ("labels.csv", "screen.smi", "actives.smi", "inactives.smi"):
-        p = root / "data" / "litpcba" / "prepared" / str(target) / rel
-        if p.is_file():
-            return p
-    return None
+    base = _P(repo_root) / "data" / "litpcba" / "prepared" / str(target)
+    report = []
+
+    singles = ["labels.csv", "screen.smi", "screen.csv", "ligands.smi"]
+    for rel in singles:
+        p = base / rel
+        if not p.is_file():
+            report.append(f"{p}: not found")
+            continue
+        mapping = read_id_smiles(p)
+        if mapping:
+            return mapping, str(p), report
+        report.append(f"{p}: no id/SMILES pairs ({sniffed_columns(p)})")
+
+    merged, used = {}, []
+    for rel in ("actives.smi", "inactives.smi", "actives.csv", "inactives.csv"):
+        p = base / rel
+        if not p.is_file():
+            continue
+        part = read_id_smiles(p)
+        if part:
+            merged.update(part)
+            used.append(p.name)
+        else:
+            report.append(f"{p}: no id/SMILES pairs ({sniffed_columns(p)})")
+    if merged:
+        return merged, f"{base} ({' + '.join(used)})", report
+
+    for p in sorted(base.glob("*.smi")):
+        if p.name in ("actives.smi", "inactives.smi", "screen.smi"):
+            continue
+        mapping = read_id_smiles(p)
+        if mapping:
+            return mapping, str(p), report
+        report.append(f"{p}: no id/SMILES pairs ({sniffed_columns(p)})")
+    return {}, None, report
