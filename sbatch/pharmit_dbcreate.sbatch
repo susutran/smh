@@ -71,11 +71,26 @@ echo "node:      $(hostname)"
 echo "started:   $(date -Is)"
 echo
 
+# pharmitserver must CREATE the database directory itself. main.cpp does:
+#
+#     if (!filesystem::create_directory(Database[i])) { "Unable to create
+#     database directory ..."; exit(-1); }
+#
+# and boost::filesystem::create_directory returns FALSE when the directory
+# already exists -- it is true only when it actually made it. So an existing
+# dbdir is a hard failure, which is exactly what
+# `Unable to create database directory /u/susunt2/smh/out/pharm/db_ESR1_ant`
+# was: this script used to mkdir it first. Never pre-create it. The PARENT
+# must exist, because create_directory makes one level only.
 if [[ -e "$DBDIR" ]]; then
-    echo "removing the existing database (no incremental add in pharmit)"
+    echo "removing the existing database: pharmit has no incremental add,"
+    echo "and it refuses to run at all if the directory is already there."
     rm -rf "$DBDIR"
 fi
-mkdir -p "$DBDIR"
+if [[ -e "$DBDIR" ]]; then
+    echo "ERROR: could not remove $DBDIR" >&2
+    exit 1
+fi
 
 apptainer exec \
     --bind "$REPO:$REPO" \
@@ -84,6 +99,13 @@ apptainer exec \
     -nthreads "${SLURM_CPUS_PER_TASK:-4}"
 
 echo
+# `set -e` catches a non-zero exit, but check the product too: this binary
+# prints its complaints to stderr and a silent half-built database searched
+# later would be far worse than a failed job.
+if [[ ! -d "$DBDIR" ]]; then
+    echo "ERROR: $DBDIR was not created. The error above is the reason." >&2
+    exit 1
+fi
 echo "database: $DBDIR ($(du -sh "$DBDIR" | cut -f1))"
 if [[ -f "$DBDIR/dbinfo.json" ]]; then
     echo "dbinfo.json:"
@@ -91,6 +113,11 @@ if [[ -f "$DBDIR/dbinfo.json" ]]; then
     echo
     echo "Check numConfs above against the conformer count the prep job"
     echo "reported. A large shortfall means molecules were dropped."
+else
+    echo "ERROR: no dbinfo.json in $DBDIR, so the database is incomplete." >&2
+    echo "Do NOT search it: a partial database silently returns fewer hits" >&2
+    echo "and would read as poor enrichment." >&2
+    exit 1
 fi
 echo
 echo "finished:  $(date -Is)"
