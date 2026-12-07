@@ -37,28 +37,58 @@ if [[ $# -lt 1 ]]; then
 fi
 TARGET="$1"; shift
 
-DOCK=( "$REPO"/out/dock_"$TARGET"*.sdf )
+# The array run writes out/dock/<TARGET>/dock_<TARGET>_NNN.sdf. The flat
+# out/dock_<TARGET>*.sdf layout came first and may still exist for older
+# targets, so both are searched and anything found is used. SMH_DOCK_GLOB
+# overrides for a layout neither pattern covers.
+shopt -s nullglob
+if [[ -n "${SMH_DOCK_GLOB:-}" ]]; then
+    DOCK=( $SMH_DOCK_GLOB )
+else
+    DOCK=( "$REPO"/out/dock/"$TARGET"/dock_"$TARGET"*.sdf
+           "$REPO"/out/dock_"$TARGET"*.sdf )
+fi
+shopt -u nullglob
 LABELS="${SMH_LABELS:-$REPO/data/litpcba/prepared/$TARGET/labels.csv}"
 PHARM="$REPO/out/pharm_hits_$TARGET.csv"
 SCORES="$REPO/out/scores_$TARGET.csv"
 
 [[ -f "$PREP_SIF" ]] || { echo "ERROR: $PREP_SIF not found" >&2; exit 1; }
-[[ -e "${DOCK[0]}" ]] || { echo "ERROR: no out/dock_$TARGET*.sdf" >&2; exit 1; }
-[[ -f "$LABELS" ]] || { echo "ERROR: $LABELS not found (run litpcba.py prepare)" >&2; exit 1; }
+# Stage 5 is skipped when a scores table already exists: collecting again
+# would redo minutes of SDF parsing to produce the same file, and would
+# silently overwrite a table that later stages may already have been read
+# against. SMH_RECOLLECT=1 forces it.
+SKIP_COLLECT=0
+if [[ -f "$SCORES" && "${SMH_RECOLLECT:-0}" != "1" ]]; then
+    SKIP_COLLECT=1
+elif [[ ${#DOCK[@]} -eq 0 ]]; then
+    echo "ERROR: no docked SDFs found for $TARGET, and no $SCORES to fall back on." >&2
+    echo "  looked for: $REPO/out/dock/$TARGET/dock_$TARGET*.sdf" >&2
+    echo "              $REPO/out/dock_$TARGET*.sdf" >&2
+    echo "  set SMH_DOCK_GLOB to point at them if they are elsewhere." >&2
+    exit 1
+fi
+if [[ $SKIP_COLLECT -eq 0 ]]; then
+    [[ -f "$LABELS" ]] || { echo "ERROR: $LABELS not found (run litpcba.py prepare)" >&2; exit 1; }
+fi
 mkdir -p "$REPO/logs" "$REPO/out"
 
 run() { apptainer exec --bind "$REPO:$REPO" "$PREP_SIF" python3 "$@"; }
 
 echo "=== smh stages 5-9: evaluation ($TARGET) ==="
 echo "container: $PREP_SIF"
-echo "sdf:       ${DOCK[*]}"
+echo "sdf:       ${#DOCK[@]} file(s)${DOCK:+: ${DOCK[*]}}"
 echo "labels:    $LABELS"
 echo "node:      $(hostname)"
 echo
 
 echo "--- stage 5: collect ---"
-run "$REPO/src/5collect.py" "${DOCK[@]}" \
-    --labels "$LABELS" --target "$TARGET" -o "$SCORES"
+if [[ $SKIP_COLLECT -eq 1 ]]; then
+    echo "$SCORES already exists -- skipping collect (SMH_RECOLLECT=1 to force)."
+else
+    run "$REPO/src/5collect.py" "${DOCK[@]}" \
+        --labels "$LABELS" --target "$TARGET" -o "$SCORES"
+fi
 
 echo
 echo "--- stage 6: metrics ---"
@@ -74,8 +104,14 @@ run "$REPO/src/6evaluate.py" "$SCORES" "${PHARM_ARGS[@]}" \
 
 echo
 echo "--- stage 7: scaffold coverage (PRIMARY) ---"
+# SMH_TEMPLATE_SMILES enables the template-analog exclusion. Without it the
+# coverage numbers still carry whatever advantage the template confers, and
+# stage 7 says so in its headline block.
+TEMPLATE_ARGS=()
+[[ -n "${SMH_TEMPLATE_SMILES:-}" ]] && \
+    TEMPLATE_ARGS=(--template-smiles "$SMH_TEMPLATE_SMILES")
 run "$REPO/src/7stratify.py" "$SCORES" --target "$TARGET" "${PHARM_ARGS[@]}" \
-    -o "$REPO/out/strat_$TARGET"
+    "${TEMPLATE_ARGS[@]}" -o "$REPO/out/strat_$TARGET"
 
 echo
 echo "--- stage 8: feature rank model ---"
