@@ -433,3 +433,79 @@ def describe():
         "pharm_families": sorted(PHARM_FAMILIES),
         "target_motifs": {t: list(m) for t, m in TARGET_MOTIFS.items()},
     }
+
+
+# ------------------------------------------------------- ligand_id -> SMILES
+
+ID_ALIASES = ("ligand_id", "sid", "zincid", "id", "name", "cid", "mol_id")
+SMILES_ALIASES = ("smiles", "canonical_smiles", "smi")
+
+
+def read_id_smiles(path):
+    """Read an id -> SMILES mapping from almost any table we produce.
+
+    Tolerant on purpose. The prepared LIT-PCBA files, the .smi files and the
+    scores table all spell these columns differently and use different
+    delimiters, and making the caller convert the file by hand is how a
+    pipeline eats an hour at 3am. Sniffs the delimiter, finds the columns by
+    alias, and if the header gives nothing away, decides which column is the
+    SMILES by trying to parse it. Handles headerless files too.
+    """
+    path = str(path)
+    with open(path) as fh:
+        first = fh.readline().rstrip("\n")
+    if not first:
+        return {}
+    delim = "\t" if "\t" in first else ("," if "," in first else None)
+
+    def split(line):
+        parts = line.rstrip("\n").split(delim) if delim else line.split()
+        return [p.strip() for p in parts]
+
+    header = split(first)
+    low = [h.lower() for h in header]
+    i_id = next((low.index(a) for a in ID_ALIASES if a in low), None)
+    i_smi = next((low.index(a) for a in SMILES_ALIASES if a in low), None)
+    has_header = i_id is not None or i_smi is not None
+
+    out = {}
+    with open(path) as fh:
+        if has_header:
+            fh.readline()
+        for line in fh:
+            if not line.strip():
+                continue
+            parts = split(line)
+            if len(parts) < 2:
+                continue
+            if i_id is None or i_smi is None:
+                # No usable header: of the first two fields, the one RDKit can
+                # parse is the SMILES. A bare id is not a valid molecule, and a
+                # SMILES is not a plausible id.
+                a, b = parts[0], parts[1]
+                a_ok = Chem.MolFromSmiles(a) is not None
+                b_ok = Chem.MolFromSmiles(b) is not None
+                if b_ok and not a_ok:
+                    i_id, i_smi = 0, 1
+                elif a_ok and not b_ok:
+                    i_id, i_smi = 1, 0
+                else:
+                    continue          # ambiguous; try the next line
+            if len(parts) > max(i_id, i_smi):
+                out[parts[i_id]] = parts[i_smi]
+    return out
+
+
+def find_smiles_source(target, repo_root="."):
+    """Where to look for SMILES when the scores table has none.
+
+    Returns the first existing path, or None. Ordered widest first: the labels
+    table and screen.smi cover every ligand, the per-class files only part.
+    """
+    from pathlib import Path as _P
+    root = _P(repo_root)
+    for rel in ("labels.csv", "screen.smi", "actives.smi", "inactives.smi"):
+        p = root / "data" / "litpcba" / "prepared" / str(target) / rel
+        if p.is_file():
+            return p
+    return None

@@ -63,7 +63,11 @@ def parse_args():
     p.add_argument("--target", default=None,
                    help="Target name, recorded in the output for provenance")
     p.add_argument("--smiles", type=Path, default=None,
-                   help="ligand_id,smiles CSV, if the scores table has no smiles")
+                   help="Any id/SMILES table, if the scores table has no "
+                        "smiles column: labels.csv, screen.smi, a .smi file or "
+                        "an id,smiles CSV. Delimiter and column names are "
+                        "sniffed. Auto-discovered from "
+                        "data/litpcba/prepared/<TARGET>/ when --target is given.")
     p.add_argument("--pharm", type=Path, default=None,
                    help="Pharmacophore hits CSV (ligand_id[,score]); adds the "
                         "pharmacophore and prefilter+dock rankings as methods")
@@ -256,11 +260,26 @@ def main():
     df = pd.read_csv(args.scores)
     df["ligand_id"] = df["ligand_id"].astype(str)
     if "smiles" not in df.columns:
-        if not args.smiles:
-            sys.exit("Error: no smiles column; pass --smiles ligand_id,smiles CSV")
-        smi = pd.read_csv(args.smiles)
-        smi["ligand_id"] = smi["ligand_id"].astype(str)
-        df = df.merge(smi[["ligand_id", "smiles"]], on="ligand_id", how="left")
+        src = args.smiles or features.find_smiles_source(
+            args.target, args.scores.parent.parent)
+        if src is None:
+            sys.exit("Error: the scores table has no smiles column, and no "
+                     "SMILES source was found under "
+                     "data/litpcba/prepared/<TARGET>/. Pass --smiles with any "
+                     "id/SMILES table (labels.csv, screen.smi, a .smi file or "
+                     "an id,smiles CSV).")
+        mapping = features.read_id_smiles(src)
+        if not mapping:
+            sys.exit(f"Error: no id/SMILES pairs readable from {src}")
+        df["smiles"] = [mapping.get(i) for i in df["ligand_id"]]
+        n_missing = int(df["smiles"].isna().sum())
+        print(f"smiles:  {src} ({len(mapping)} pairs"
+              + (f", {n_missing} ligands unmatched)" if n_missing else ")")
+              + ("" if args.smiles else "  [auto-discovered]"))
+        if n_missing:
+            print(f"WARNING: {n_missing} of {len(df)} ligands got no SMILES "
+                  f"from {src}. They fall out of every cluster and every "
+                  f"feature. Check that the id columns match.", file=sys.stderr)
 
     labels = df["label"].to_numpy().astype(int)
     print(f"ligands: {len(df)} ({int(labels.sum())} actives)")
