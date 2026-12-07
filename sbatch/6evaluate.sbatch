@@ -10,8 +10,8 @@
 #SBATCH --output=logs/6eval-%j.out
 #SBATCH --error=logs/6eval-%j.err
 #
-# Stages 5-8: collect GNINA output, score every method, scaffold coverage,
-# feature rank model.
+# Stages 5-9: collect GNINA output, score every method, scaffold coverage,
+# feature rank model, compute cost.
 #
 #   sbatch sbatch/6evaluate.sbatch ESR1_ant
 #
@@ -49,7 +49,7 @@ mkdir -p "$REPO/logs" "$REPO/out"
 
 run() { apptainer exec --bind "$REPO:$REPO" "$PREP_SIF" python3 "$@"; }
 
-echo "=== smh stages 5-8: evaluation ($TARGET) ==="
+echo "=== smh stages 5-9: evaluation ($TARGET) ==="
 echo "container: $PREP_SIF"
 echo "sdf:       ${DOCK[*]}"
 echo "labels:    $LABELS"
@@ -85,6 +85,19 @@ echo "--- stage 8: feature rank model ---"
 run "$REPO/src/8rankmodel.py" "$SCORES" --target "$TARGET" "${PHARM_ARGS[@]}" \
     ${SMH_PHARM_QUERY:+--pharm-query "$SMH_PHARM_QUERY"} \
     -o "$REPO/out/rank_$TARGET"
+
+
+echo
+echo "--- stage 9: compute cost ---"
+# Needs measured costs; see src/9cost.py's docstring for the JSON shape.
+COSTS="${SMH_COSTS:-$REPO/out/costs_$TARGET.json}"
+if [[ -f "$COSTS" ]]; then
+    run "$REPO/src/9cost.py" "$SCORES" --costs "$COSTS" "${PHARM_ARGS[@]}" \
+        -o "$REPO/out/cost_$TARGET"
+else
+    echo "(no $COSTS -- skipping. Write it from the real job logs; the cost"
+    echo " result is the project's compute-reduction story, do not estimate it.)"
+fi
 
 echo
 echo "finished:  $(date -Is)"

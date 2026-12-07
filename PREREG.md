@@ -315,6 +315,62 @@ Butina at Tanimoto distance 0.4, which is a third definition. It will be moved
 onto the ECFP2-4096 Tc >= 0.85 clustering so that coverage, the
 cluster-corrected EF and the redundancy correction all count the same series.
 
+## Compute cost as a reported result (added 2026-12-07)
+
+susu's original goal was cutting compute and making the pipeline accessible,
+so cost is reported beside every enrichment number rather than mentioned in
+prose. Definitions are fixed here, before any score is seen, because "cost per
+active" can be made to say almost anything if the denominator is chosen
+afterwards.
+
+**Fixed experimental budget first.** Cost is always reported *at a fixed number
+of compounds carried forward*, B, never optimised over B. Pre-registered
+budgets: **B = 40** (ESR1_ant's 1% cut) and **B = 100**. Without this, a method
+that returns one active for one second of compute looks infinitely efficient.
+
+For each method and each B:
+
+- `actives_at_B` -- actives in the top B of that method's ranking
+- `series_at_B` -- distinct analog clusters among them (the coverage numerator)
+- `gpu_seconds`, `cpu_seconds` -- compute to produce that ranking
+- **`gpu_s_per_active` = gpu_seconds / actives_at_B**
+- **`gpu_s_per_series` = gpu_seconds / series_at_B**
+
+**GPU-seconds and CPU-seconds are never added together.** They are different
+resources at different prices and availability, and summing them would hide
+the whole point: the pharmacophore screen is CPU-only. GPU-seconds is the
+headline, because it is the scarce resource on a shared cluster; CPU-seconds is
+reported beside it. No conversion factor is used anywhere.
+
+**What is counted.** The accounting starts from prepared 3D ligands. Conformer
+generation and receptor prep are reported separately as one-time costs, and
+flagged as shared between the two arms rather than charged to either. Stated
+plainly so the cascade's saving cannot be inflated by charging ligand prep to
+the docking arm alone.
+
+**Cost model per method**, with n = ligands docked and t = measured
+seconds/ligand:
+
+| method | gpu_seconds | cpu_seconds |
+|---|---|---|
+| dock everything | n x t | 0 |
+| pharmacophore alone | 0 | screen wall-clock x cores |
+| pharmacophore then dock | n_hits x t | screen wall-clock x cores |
+
+**The cascade result is a trade-off, not a ratio.** Its compute saving is
+deterministic once `n_hits` is known, but what that saving costs in enrichment
+is uncertain. So it is reported as the paired change in BEDROC and EF against
+docking everything, with its bootstrap CI, set against the point-valued change
+in GPU-seconds. A single "efficiency" number that divides one by the other is
+not reported, because it would hide which half carries the uncertainty.
+
+**Hardware is part of the number.** The measured seconds/ligand is recorded
+with the GPU model it came from, and cost comparisons are only claimed between
+methods measured on the same hardware.
+
+**Measured inputs** (to be filled from the real runs, not estimated):
+GNINA 5.26 s/ligand; the pharmacophore screen is CPU-only and runs in minutes.
+
 ## Things deliberately NOT pre-registered
 
 Because they are not analysis choices: the targets finally used, the inactive
