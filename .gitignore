@@ -35,9 +35,26 @@ __pycache__/
 .DS_Store
 *.swp
 
-# LIT-PCBA: re-fetched with src/litpcba_fetch.sh and rebuilt deterministically
-# from the recorded seed, so only the manifests are worth tracking.
-data/litpcba/*.tgz
-data/litpcba/raw/
-data/litpcba/prepared/**/*.smi
-data/litpcba/prepared/**/labels.csv
+# LIT-PCBA and pharmacophore data: re-fetched with src/litpcba_fetch.sh and
+# rebuilt deterministically from the recorded seed, so only the small text
+# provenance is worth tracking. The archive alone is 54 MB.
+#
+# These exclude FILES (data/litpcba/**) and then re-include directories
+# (!data/litpcba/**/) rather than excluding the directory itself: git never
+# looks inside an excluded directory, so "data/litpcba/" would silently kill
+# every negation below it. Verified with git check-ignore, not assumed.
+data/litpcba/**
+!data/litpcba/**/
+!data/litpcba/**/manifest.json
+!data/litpcba/**/receptor_box.json
+!data/litpcba/**/receptor_prep.log
+!data/litpcba/**/redock_rmsd.csv
+
+data/pharm/**
+!data/pharm/**/
+!data/pharm/**/manifest.json
+
+# Apptainer sandbox rootfs, e.g. containers/pharmit-rootfs -- 1.7 GB, and
+# rebuilt from the .def recipe. Excluded as a directory on purpose: nothing
+# inside is ever worth tracking, so git should not walk it.
+containers/*-rootfs/
