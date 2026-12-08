@@ -428,6 +428,23 @@ def main():
             lines.append(f"[{tag}] {line}" if not line.startswith("  ")
                          else line)
     lines.append("")
+    if "boundary_ties" in coverage.columns and \
+            (coverage["boundary_ties"].fillna(0) > 0).any():
+        amb = sorted(set(coverage.loc[coverage["boundary_ties"].fillna(0) > 0,
+                                      "method"]))
+        lines += [
+            "WARNING: the top-1% cut is NOT DETERMINED for "
+            + ", ".join(amb) + ".",
+            "  Those methods return ties across the cut boundary -- an "
+            "unranked hit set is one",
+            "  single tie block -- so which ligands occupy the cut is "
+            "arbitrary. 'found' below is",
+            "  the lower bound (ligands strictly above the boundary only); "
+            "the upper bound is",
+            "  printed beside the row. Do not quote the coverage of such a "
+            "method as a result:",
+            "  read its recall and precision from stage 6 instead.",
+            ""]
     hdr = (f"{'threshold':<10}{'corr':<6}{'method':<20}{'found':>7}"
            f"{'total':>7}{'coverage':>10}{'vs_best':>9}{'EF_cluster':>12}"
            f"{'act_in_cut':>12}")
@@ -439,7 +456,13 @@ def main():
                      f"{int(r['clusters_total']):>7}"
                      f"{r['coverage']:>10.3f}{r['coverage_vs_best']:>9.3f}"
                      f"{r['ef_cluster']:>12.2f}"
-                     f"{int(r['actives_in_cut']):>12}")
+                     f"{int(r['actives_in_cut']):>12}"
+                     + (f"   AMBIGUOUS: {int(r['boundary_ties'])} ligands tie "
+                        f"at the cut; only {int(r['cut_strict'])} of "
+                        f"{int(r['cut_requested'])} slots are determined, so "
+                        f"found is a LOWER bound (upper bound "
+                        f"{int(r['clusters_found_max'])})"
+                        if r.get('boundary_ties', 0) else ""))
 
     sub = out if not out.empty else out
     if not sub.empty:

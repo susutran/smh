@@ -337,19 +337,62 @@ def cluster_coverage(scores, labels, cluster_tags, fraction=0.01,
     exclude = set(exclude)
     all_tags = {t for t, a in zip(tags, labels)
                 if a and t is not None and t not in exclude}
-    order = np.argsort(-scores, kind="stable")[:k]
-    found = {tags[i] for i in order
+    # TIE HANDLING, corrected 2026-12-08. A stable argsort resolves a tie
+    # block by position in the input, and the scores table lists every active
+    # before every inactive, so an UNRANKED method (one hit set, one tie
+    # block) was handed actives to fill the cut and scored as the best method
+    # in the table. The 1% cut is 40 ligands; a 19-hit screen got its 19 hits
+    # plus 21 actives for free, reported as 21 series found. Nothing about
+    # that number came from the method.
+    #
+    # So the cut is now only the ligands STRICTLY above the boundary score.
+    # `clusters_found` is therefore a lower bound and can never be inflated
+    # by input order. `clusters_found_max` is the opposite bound -- the
+    # remaining slots filled from the tie block to maximise distinct series --
+    # so the ambiguity is visible rather than silently resolved. With
+    # continuous scores there are no boundary ties, both bounds coincide and
+    # every previously reported docking number is unchanged.
+    srt = np.sort(scores)[::-1]
+    boundary = srt[k - 1] if k else np.inf
+    strict = np.flatnonzero(scores > boundary)
+    tied = np.flatnonzero(scores == boundary)
+    slots = max(k - strict.size, 0)
+
+    # The boundary group is only ambiguous when it does not fit in the
+    # remaining slots. When it fits (the usual case for continuous scores,
+    # where it is a single ligand), it is simply in the cut and there is
+    # nothing to resolve.
+    if tied.size <= slots:
+        strict = np.concatenate([strict, tied])
+        tied = np.empty(0, dtype=int)
+        slots = max(k - strict.size, 0)
+
+    found = {tags[i] for i in strict
              if labels[i] and tags[i] is not None and tags[i] not in exclude}
-    n_act_cut = int(labels[order].sum())
+    # upper bound: take distinct new series from the tie block first
+    tie_series, tie_extra = [], 0
+    for i in tied:
+        if labels[i] and tags[i] is not None and tags[i] not in exclude:
+            if tags[i] not in found and tags[i] not in tie_series:
+                tie_series.append(tags[i])
+            else:
+                tie_extra += 1
+    found_max = len(found) + min(len(tie_series), slots)
+
+    n_act_cut = int(labels[strict].sum())
     possible = min(k, len(all_tags))
     return {
         "clusters_total": len(all_tags),
         "clusters_found": len(found),
+        "clusters_found_max": found_max,
         "clusters_possible": possible,
         "coverage": len(found) / len(all_tags) if all_tags else np.nan,
         "coverage_vs_best": len(found) / possible if possible else np.nan,
         "actives_in_cut": n_act_cut,
         "clusters_excluded": len(exclude),
+        "boundary_ties": int(tied.size),
+        "cut_requested": k,
+        "cut_strict": int(strict.size),
         "ef_cluster": ((len(found) / k) / (len(all_tags) / n)
                        if all_tags and k else np.nan),
     }

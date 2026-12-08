@@ -104,11 +104,28 @@ def main():
     df = pd.read_csv(args.scores)
     df["ligand_id"] = df["ligand_id"].astype(str)
     if "smiles" not in df.columns:
-        if not args.smiles:
-            sys.exit("Error: no smiles column; pass --smiles ligand_id,smiles CSV")
-        smi = pd.read_csv(args.smiles)
-        smi["ligand_id"] = smi["ligand_id"].astype(str)
-        df = df.merge(smi[["ligand_id", "smiles"]], on="ligand_id", how="left")
+        # Stages 7 and 8 got auto-discovery; this one did not, and it killed
+        # the whole wrapper under `set -e` after everything else had run.
+        # labels.csv is `sid,label` with no SMILES, so --smiles was always
+        # going to be needed and never passed.
+        if args.smiles:
+            mapping = features.read_id_smiles(args.smiles)
+            src, report = str(args.smiles), []
+        else:
+            mapping, src, report = features.find_smiles_mapping(
+                cfg.get("target") or args.scores.stem.replace("scores_", ""),
+                args.scores.parent.parent)
+        for line in report:
+            print(f"  skipped {line}")
+        if not mapping:
+            print("WARNING: no id/SMILES mapping found, so series-level cost "
+                  "per distinct series cannot be reported. Cost per active is "
+                  "unaffected. Pass --smiles to get the rest.",
+                  file=sys.stderr)
+            df["smiles"] = None
+        else:
+            print(f"smiles:  {src} ({len(mapping)} pairs)")
+            df["smiles"] = [mapping.get(i) for i in df["ligand_id"]]
     labels = df["label"].to_numpy().astype(int)
     n = len(df)
 

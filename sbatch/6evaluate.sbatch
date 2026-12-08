@@ -105,7 +105,11 @@ if [[ -f "$PHARM" ]]; then
     # check; set it to another column name to rank by that instead.
     PHARM_COL="${SMH_PHARM_SCORE_COL-rmsd}"
     if [[ -n "$PHARM_COL" ]]; then
-        if head -1 "$PHARM" | tr ',' '\n' | grep -qx "$PHARM_COL"; then
+        # tr -d '\r' is load-bearing: python's csv writer uses \r\n, so the
+        # header's last field is "rmsd\r" and a bare grep -qx rmsd misses it.
+        # That silently demoted the whole screen to an unranked hit set, and
+        # the \r also mangled the warning in the log.
+        if head -1 "$PHARM" | tr -d '\r' | tr ',' '\n' | grep -qx "$PHARM_COL"; then
             PHARM_ARGS+=(--pharm-score-col "$PHARM_COL"
                          --pharm-score-direction "${SMH_PHARM_SCORE_DIR:-lower}")
         else
