@@ -95,7 +95,27 @@ echo "--- stage 6: metrics ---"
 PHARM_ARGS=()
 if [[ -f "$PHARM" ]]; then
     PHARM_ARGS=(--pharm "$PHARM")
-    # add --pharm-score-col rmsd here once the pharmit output format is known
+    # The screen's output format is known now: src/pharm_match.py writes
+    # "ligand_id,rmsd", the RMSD of the accepted superposition, lower better.
+    # So the pharmacophore arm is a RANKED method and gets AUC/BEDROC/EF like
+    # any score, not just hit-set precision and recall. Without the score
+    # column every hit is one tie block, which is a real result for an
+    # unranked screen but throws away a ranking we actually have.
+    # SMH_PHARM_SCORE_COL='' forces the unranked treatment as a sensitivity
+    # check; set it to another column name to rank by that instead.
+    PHARM_COL="${SMH_PHARM_SCORE_COL-rmsd}"
+    if [[ -n "$PHARM_COL" ]]; then
+        if head -1 "$PHARM" | tr ',' '\n' | grep -qx "$PHARM_COL"; then
+            PHARM_ARGS+=(--pharm-score-col "$PHARM_COL"
+                         --pharm-score-direction "${SMH_PHARM_SCORE_DIR:-lower}")
+        else
+            echo "WARNING: $PHARM has no '$PHARM_COL' column " \
+                 "($(head -1 "$PHARM")); treating the screen as an unranked" \
+                 "hit set." >&2
+        fi
+    else
+        echo "(SMH_PHARM_SCORE_COL empty -- screen treated as an unranked hit set)"
+    fi
 else
     echo "(no $PHARM -- docking scores only)"
 fi
