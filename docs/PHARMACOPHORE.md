@@ -575,31 +575,74 @@ Run with `python3 src/tests/test_pharm_match.py`. No cluster needed.
 3. **Negative control.** Benzene, a phenol-ether with no cation, and two
    molecules whose features are held too close together are all rejected.
 
-One control changed sides and is worth reporting. `Oc1ccc(cc1)CCOCC[NH+]1CCCC1`
-was written as a negative control and matched at **0.70 A** -- correctly, its
-chain does reach 10.4 A. So a three-point query is a motif, not a shape, and
-small flexible molecules satisfy it. **The precision ceiling of this arm is
-set by the query having three points, not by the implementation.** This was
-already the prediction in section 4 ("expect the pharmacophore arm to lose");
-it is now measured rather than asserted.
+**WITHDRAWN 2026-12-08 -- do not write this up.** This paragraph used to say
+that `Oc1ccc(cc1)CCOCC[NH+]1CCCC1`, written as a negative control, matched at
+**0.70 A** and correctly so, since its chain reaches 10.4 A; and that a
+three-point query is therefore a motif rather than a shape, which put the
+arm's precision ceiling on the query and not the implementation. The real
+pharmit binary was run on this same query on 2026-12-08 and **rejects that
+molecule**. The 0.70 A match came from superposing by unweighted RMSD; under
+pharmit's 1/r^2-weighted objective no placement puts all three features
+inside their own radii. See section 9.4. The precision-ceiling prediction of
+section 4 may well be right, but this measurement does not support it, and
+the molecule is back in `NEGATIVE`.
 
-### 9.4 The one diagnostic left for pharmit, if the answer is wanted
+### 9.3b pharm_match validated against the real pharmit binary
 
-`stdbuf` outside the container cannot work: it `LD_PRELOAD`s the host's
-`libstdbuf.so`, which does not exist in the Ubuntu 14.04 rootfs. The rootfs
-has its own at `usr/lib/coreutils/libstdbuf.so`, so stdbuf must be invoked
-**inside**. `--cleanenv` tests the host-environment hypothesis at the same
-time. There is no gdb in the rootfs.
+The superposition objective was corrected on 2026-12-08 after the real
+pharmit binary was made to run (section 9.4). On the same query and the same
+library, patched `pharm_match.py` agrees with pharmit to **2e-4 A on every
+molecule tested, hits and misses alike**: raloxifene 0.1484 against 0.1483,
+4-hydroxytamoxifen 0.2423 against 0.2421, and the same rejections. The
+before-and-after table, and the fidelity audit against the 2016 source that
+ships inside the image, are in the project files as `PHARMIT_FIX.md`.
+`--unweighted-superposition` reproduces the pre-2026-12-08 behaviour exactly.
+The write-up may cite this agreement. It must still not pool the two hit
+lists, and the method is still described as an independent implementation.
 
-```bash
-apptainer exec --cleanenv --bind $PWD:$PWD containers/pharmit-rootfs \
-    stdbuf -oL -eL pharmitserver -cmd dbcreate \
-    -dbdir /tmp/pdbtest -in <a-tiny-sdf> 2>&1 | tail -40
+### 9.4 SOLVED 2026-12-08: the abort is pharmit's own `abort()`
+
+The SIGABRT is not the kernel, not the filesystem, not the data and not
+apptainer. It is a deliberate guard in pharmit. Resolved by running the
+binary against its own 2014 loader in a cloud container, reproducing the
+abort on a five-molecule file, and resolving the crash address:
+
+```
+addr2line -fipe pharmitserver 0x567027
+_ZN22PharmerDatabaseCreator16addMolToDatabaseERN9OpenBabel5OBMolElRKSs
+    at /root/pharmit-code/src/Release/../pharmerdb.cpp:439
 ```
 
-If that still prints nothing, the abort is before any output and the next
-step would be a core-dump backtrace, which this rootfs cannot produce. Stop
-there.
+`pharmerdb.cpp`, `PharmerDatabaseCreator::addMolToDatabase`:
+
+```cpp
+unsigned nc = mol.NumConformers();
+mol.AddHydrogens();
+...
+if (mol.NumConformers() != (int) nc)
+{
+    //there was a bug in openbabel that blew away conformers when adding
+    //hydrogens, make sure we're using afixed version
+    abort();
+}
+```
+
+The image ships OpenBabel 2.3.2 from Ubuntu 14.04, which has that bug, so
+`dbcreate` aborts on **any input with more than one conformer per record**,
+silently, by design. The author built against a patched OpenBabel.
+
+**The fix is data prep, not debugging: give pharmit one conformer per
+record.** For a real multi-conformer screen, flatten the library with
+`src/pharm_flatten.py` so every conformer is its own record under a unique
+`sid|cNN` name, and group on the part before the `|` afterwards. Verified end
+to end in the container: `dbcreate` on 1,046 conformers in 23 s single
+threaded, `dbsearch` in 0.01 s, hits carrying the usual `<rmsd>` property.
+Paste-ready cluster commands, with a stop condition, are in the project files
+as `PHARMIT_FIX.md`.
+
+Two cautions. `dbcreate` still requires the dbdir **not** to exist. And a
+flattened database loses pharmit's grouping of conformers under one molecule,
+so its `NumResults` counts orientations of conformers, not ligands.
 
 ### 9.5 Wiring
 

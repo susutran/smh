@@ -41,14 +41,6 @@ MATCH = REPO / "src/pharm_match.py"
 # SMILES, written with the amine protonated to match the query's PositiveIon
 # point. See docs/PHARMACOPHORE.md section 4 on why that charge is kept.
 POSITIVE = {
-    # A deliberately minimal molecule that satisfies the query: phenol,
-    # flexible ether linker, pyrrolidinium. It was written as a negative
-    # control and it matched at 0.70 A -- correctly, because the chain does
-    # reach 10.4 A. Kept here as a positive, and as the honest statement of
-    # what a 3-point query is: a motif, not a shape. Small flexible
-    # molecules can satisfy it, so the screen's precision is limited by the
-    # query, not by this code. Report that.
-    "minimal_satisfier": "Oc1ccc(cc1)CCOCC[NH+]1CCCC1",
     "raloxifene":
         "OC1=CC2=C(C=C1)SC(=C2C(=O)C1=CC=C(OCC[NH+]2CCCCC2)C=C1)"
         "C1=CC=C(O)C=C1",
@@ -56,6 +48,16 @@ POSITIVE = {
         "CC[NH+](C)CCOC1=CC=C(C=C1)C(=C(CC)C1=CC=C(O)C=C1)C1=CC=CC=C1",
 }
 NEGATIVE = {
+    # A deliberately minimal molecule -- phenol, flexible ether linker,
+    # pyrrolidinium -- whose chain really does reach 10.4 A. It was listed
+    # here, then moved to POSITIVE on 2026-12-07 because the matcher accepted
+    # it at 0.70 A, and that acceptance was used to argue that a 3-point
+    # query is "a motif, not a shape". It is back, because on 2026-12-08 the
+    # real pharmit binary was run on this same query and REJECTS it. The
+    # 0.70 A match was an artifact of superposing by unweighted RMSD; under
+    # pharmit's 1/r^2-weighted objective no placement puts all three features
+    # inside their own radii. Do not move it again without pharmit's output.
+    "minimal_satisfier": "Oc1ccc(cc1)CCOCC[NH+]1CCCC1",
     "benzene": "c1ccccc1",
     "no_cation": "Oc1ccc(cc1)COCc1ccccc1",
     "right_feats_too_short": "OCC[NH+](C)CCc1ccccc1",

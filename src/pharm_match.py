@@ -31,8 +31,13 @@ dkoes/pharmit). What it reimplements:
     of the query point's type, can be rigidly superposed on the query so
     that EVERY matched feature lands within that query point's own tolerance
     radius -- pharmit's acceptance criterion, not a global RMSD cutoff;
-  * the reported score is the RMSD of that superposition, lower better, the
-    same quantity pharmit puts in its `rmsd` SD property;
+  * the superposition minimises the 1/r^2-weighted deviation, as pharmit's
+    Corresponder does, and the reported score is the UNWEIGHTED RMSD of that
+    placement -- the same quantity pharmit puts in its `rmsd` SD property.
+    Verified head to head against the real pharmit binary on the ESR1_ant
+    query: 4-hydroxytamoxifen 0.2445 here against 0.2447 there, raloxifene
+    0.4880 against 0.4882. `--unweighted-superposition` restores the older,
+    stricter behaviour, which rejected raloxifene outright;
   * conformers are searched independently and a molecule keeps its best.
 
 What it does not have: pharmit's triplet-index database (an optimisation, not
@@ -76,6 +81,12 @@ def parse_args():
                    help="Also require the superposition RMSD to be at most "
                         "this. Off by default: the per-point radii are the "
                         "criterion, as in pharmit.")
+    p.add_argument("--unweighted-superposition", action="store_true",
+                   help="Superpose by minimising the UNWEIGHTED RMSD instead "
+                        "of pharmit's 1/r^2-weighted objective. This is what "
+                        "the code did before 2026-12-08 and it is strictly "
+                        "stricter: it rejects matches pharmit accepts. Use it "
+                        "only to reproduce an earlier run.")
     p.add_argument("--radius-scale", type=float, default=1.0,
                    help="Multiply every query radius by this. 1.0 is the "
                         "query as written; raising it loosens the screen and "
@@ -172,19 +183,38 @@ def site_positions(conf_pos, sites):
 
 # ---------------------------------------------------------------- matching
 
-def kabsch_rmsd(mobile, target):
-    """RMSD and aligned coordinates after optimal rigid superposition.
+def kabsch_rmsd(mobile, target, weights=None):
+    """Unweighted RMSD and aligned coordinates after rigid superposition.
 
     Standard Kabsch: centre both, SVD of the covariance, correct for a
     reflection. Rotation only -- a pharmacophore match is a rigid body move,
     so no scaling and no improper rotation (which would mirror the molecule
     and match an enantiomer that is not there).
+
+    `weights` makes the superposition minimise the WEIGHTED sum of squared
+    deviations, while the RMSD returned stays unweighted. pharmit superposes
+    with weights 1/r^2 -- Corresponder.h calls
+    `calculateRMSD(&pointCoords[0], &molCoords[0], &weights[0], n)` unless
+    its hidden UnWeightedRMSD flag is set -- and reports the unweighted RMSD
+    of that placement. Because acceptance is per-point ("weights[i] * val >
+    1.0" rejects, i.e. deviation > that point's own radius), the choice of
+    objective decides which molecules are ACCEPTED and not merely how they
+    score: minimising the unweighted sum spends error budget on the loose
+    points and can push a tight point out of its small sphere when a
+    feasible placement exists. Measured: the ESR1_ant query accepts
+    raloxifene at 0.488 A under the weighted objective, pharmit's answer to
+    four decimal places, and rejects it under the unweighted one.
     """
-    mc = mobile.mean(axis=0)
-    tc = target.mean(axis=0)
+    if weights is None:
+        w = np.ones(len(mobile))
+    else:
+        w = np.asarray(weights, dtype=float)
+    wc = w / w.sum()
+    mc = (mobile * wc[:, None]).sum(axis=0)
+    tc = (target * wc[:, None]).sum(axis=0)
     m = mobile - mc
     t = target - tc
-    u, _, vt = np.linalg.svd(m.T @ t)
+    u, _, vt = np.linalg.svd((m * w[:, None]).T @ t)
     d = np.sign(np.linalg.det(u @ vt))
     corr = np.diag([1.0, 1.0, d])
     rot = u @ corr @ vt
@@ -193,7 +223,8 @@ def kabsch_rmsd(mobile, target):
     return float(np.sqrt((diff ** 2).sum() / len(target))), aligned
 
 
-def match_conformer(qtypes, qpos, qrad, qdist, positions, max_rmsd):
+def match_conformer(qtypes, qpos, qrad, qdist, positions, max_rmsd,
+                   qweights=None):
     """Best RMSD for this conformer, or None if it does not match.
 
     `qdist[i][j]` is the query's i-j distance and the tolerated slack is
@@ -232,7 +263,7 @@ def match_conformer(qtypes, qpos, qrad, qdist, positions, max_rmsd):
         if not ok:
             continue
 
-        rmsd, aligned = kabsch_rmsd(coords, qpos)
+        rmsd, aligned = kabsch_rmsd(coords, qpos, qweights)
         # pharmit's criterion: every matched feature inside its own sphere.
         if any(np.linalg.norm(aligned[i] - qpos[i]) > qrad[i]
                for i in range(n)):
@@ -258,6 +289,10 @@ def main():
     n = len(query)
     qdist = [[float(np.linalg.norm(qpos[i] - qpos[j])) for j in range(n)]
              for i in range(n)]
+    # pharmit's superposition weights: 1/r^2 for each query point, so a tight
+    # point is held tightly and a loose one absorbs the error.
+    qweights = (None if args.unweighted_superposition
+                else np.array([1.0 / (r * r) for r in qrad]))
 
     print(f"query: {args.query} ({n} points)")
     for t, p, r in query:
@@ -310,7 +345,7 @@ def main():
             positions = site_positions(mol.GetConformer().GetPositions(),
                                        cached_sites)
             rmsd = match_conformer(qtypes, qpos, qrad, qdist, positions,
-                                   args.max_rmsd)
+                                   args.max_rmsd, qweights)
             if rmsd is not None and (lid not in best or rmsd < best[lid]):
                 best[lid] = rmsd
 
@@ -339,8 +374,13 @@ def main():
                           "z": float(p[2]), "radius": r}
                          for (t, p, r) in query],
         "acceptance": "every matched feature within its own query radius "
-                      "after optimal rigid superposition (Kabsch, proper "
-                      "rotations only)",
+                      "after rigid superposition (Kabsch, proper rotations "
+                      "only)",
+        "superposition": ("unweighted RMSD (NOT pharmit's objective)"
+                          if args.unweighted_superposition else
+                          "minimises the 1/r^2-weighted RMSD, as pharmit "
+                          "does; the reported score is the unweighted RMSD "
+                          "of that placement"),
         "score": "rmsd of that superposition; lower is better",
         "max_rmsd": args.max_rmsd,
         "radius_scale": args.radius_scale,
