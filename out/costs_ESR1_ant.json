@@ -1,0 +1,9 @@
+{
+  "gpu_model": "NVIDIA H100 MIG 1g.20gb (ic-express)",
+  "seconds_per_ligand": 5.73,
+  "seconds_per_ligand_source": "sacct job 13037183, 8 tasks, 22436 GPU-s / 3914 docked ligands",
+  "ligands_docked": 3914,
+  "pharm_screen_wall_seconds": 0,
+  "pharm_screen_cores": 0,
+  "shared_prep": {"conformers_cpu_seconds": 0, "receptor_prep_cpu_seconds": 0}
+}

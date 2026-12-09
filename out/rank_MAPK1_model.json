@@ -1,0 +1,30 @@
+{
+  "features": [
+    "formal_charge",
+    "hbd",
+    "hba",
+    "rot_bonds",
+    "aromatic_rings",
+    "heavy_atoms",
+    "clogp",
+    "tpsa",
+    "pharm_features_of_4",
+    "motif[hinge_donor_acceptor]"
+  ],
+  "condition_number": 4.644290595548133,
+  "design_rank": 11,
+  "joint_identified": true,
+  "n_actives": 302,
+  "pharm_query": [
+    "Donor",
+    "Acceptor",
+    "Aromatic",
+    "Hydrophobe"
+  ],
+  "target": "MAPK1",
+  "n_boot": 2000,
+  "seed": 61453,
+  "notes": [
+    "target_motif reference level: MAPK1_no_motif (249 actives)"
+  ]
+}

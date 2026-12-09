@@ -1,0 +1,50 @@
+{
+  "schema": "smh/pharm_match/1",
+  "target": "ESR1_ant",
+  "method": "smh pharm_match.py: independent RDKit implementation of a pharmit-style pharmacophore search. NOT pharmit.",
+  "query": "data/pharm/ESR1_ant/query.json",
+  "query_points": [
+    {
+      "type": "PositiveIon",
+      "x": 32.6,
+      "y": -4.042,
+      "z": 20.3,
+      "radius": 0.75
+    },
+    {
+      "type": "HydrogenDonor",
+      "x": 25.01,
+      "y": -0.983,
+      "z": 26.658,
+      "radius": 0.5
+    },
+    {
+      "type": "Aromatic",
+      "x": 27.53,
+      "y": -1.565,
+      "z": 27.631,
+      "radius": 1.1
+    }
+  ],
+  "acceptance": "every matched feature within its own query radius after rigid superposition (Kabsch, proper rotations only)",
+  "superposition": "minimises the 1/r^2-weighted RMSD, as pharmit does; the reported score is the unweighted RMSD of that placement",
+  "score": "rmsd of that superposition; lower is better",
+  "max_rmsd": null,
+  "radius_scale": 1.0,
+  "inputs": [
+    "out/pharm/ESR1_ant_confs_0000.sdf",
+    "out/pharm/ESR1_ant_confs_0001.sdf",
+    "out/pharm/ESR1_ant_confs_0002.sdf",
+    "out/pharm/ESR1_ant_confs_0003.sdf",
+    "out/pharm/ESR1_ant_confs_0004.sdf",
+    "out/pharm/ESR1_ant_confs_0005.sdf",
+    "out/pharm/ESR1_ant_confs_0006.sdf",
+    "out/pharm/ESR1_ant_confs_0007.sdf",
+    "out/pharm/ESR1_ant_confs_0008.sdf",
+    "out/pharm/ESR1_ant_confs_0009.sdf"
+  ],
+  "n_conformers": 51240,
+  "n_molecules": 3914,
+  "n_hits": 21,
+  "runtime_s": 10.5
+}

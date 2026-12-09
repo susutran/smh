@@ -1,0 +1,29 @@
+{
+  "min_actives_per_bin": 20,
+  "binned_in_stage7": [
+    "scaffold_cluster"
+  ],
+  "thresholds": [
+    {
+      "label": "tc0.85",
+      "tc": 0.85,
+      "n_clusters": 298,
+      "excluded": []
+    },
+    {
+      "label": "tc0.60",
+      "tc": 0.6,
+      "n_clusters": 240,
+      "excluded": []
+    }
+  ],
+  "target": "MAPK1",
+  "features": {
+    "scaffold_cluster": {
+      "edges": null,
+      "bins": [],
+      "analysed": false,
+      "inactive_pool": "all_inactives"
+    }
+  }
+}

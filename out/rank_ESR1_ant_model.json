@@ -1,0 +1,32 @@
+{
+  "features": [
+    "formal_charge",
+    "hbd",
+    "hba",
+    "rot_bonds",
+    "aromatic_rings",
+    "heavy_atoms",
+    "clogp",
+    "tpsa",
+    "pharm_features_of_4",
+    "motif[basic_amine_only]",
+    "motif[phenol]"
+  ],
+  "condition_number": 5.740324326208377,
+  "design_rank": 12,
+  "joint_identified": true,
+  "n_actives": 80,
+  "pharm_query": [
+    "Donor",
+    "Acceptor",
+    "Aromatic",
+    "Hydrophobe"
+  ],
+  "target": "ESR1_ant",
+  "n_boot": 2000,
+  "seed": 61453,
+  "notes": [
+    "target_motif reference level: ESR1_ant_no_motif (68 actives)",
+    "80 actives for 11 features: the joint fit is thin, prefer the univariate column"
+  ]
+}
