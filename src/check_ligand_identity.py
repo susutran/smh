@@ -28,7 +28,18 @@ Verdicts, in order:
                             ligand this is real: stereochemistry is read off
                             the coordinates, and converting a file does not
                             move atoms.
-  FAIL                      different skeleton.
+  WARNING (bond orders)     the audit's bond orders assign cleanly onto our
+                            heavy-atom graph and give back the audit molecule,
+                            so the connectivity is right and the mol2's bond
+                            orders are wrong. Added 2026-12-09 after PKM2/4G1N
+                            failed here: obabel had read one sulfonamide S=O
+                            as S-[O], a radical, which no neutralizing tier
+                            can see. A box is built from coordinates, so this
+                            proceeds -- but nothing downstream may take bond
+                            orders, aromaticity, protonation or stereochemistry
+                            from such a ligand without repairing them first.
+  FAIL                      connectivity differs: the audit's bond orders will
+                            not assign onto our graph at all.
 
 Usage:
   python3 src/check_ligand_identity.py data/litpcba/prepared/ESR1_ant/ligand.sdf \
@@ -172,9 +183,50 @@ def main():
               "Take the ligand from the PDB entry instead.")
         return 1
 
+    # A BOND-ORDER misread is not a different molecule either, and until
+    # 2026-12-09 this script called it one. PKM2/4G1N: obabel read one S=O of
+    # the sulfonamide as S-[O], a single bond to a radical oxygen, which also
+    # made the sulfur look like a stereocentre and produced a spurious [S@].
+    # Formal charges are zero on both sides, so the neutralizing tiers above
+    # cannot see it. The tell is in the log immediately above: "Failed to
+    # kekulize aromatic bonds in MOL2 file".
+    #
+    # The test is not "do the skeletons look alike" but "do the AUDIT's bond
+    # orders fit our heavy-atom graph, and give back the audit's molecule" --
+    # the same AssignBondOrdersFromTemplate repair pharm_query.py uses, with
+    # the audit SMILES as the template and our coordinates untouched.
+    repaired = None
+    try:
+        from rdkit.Chem import AllChem
+        repaired = AllChem.AssignBondOrdersFromTemplate(theirs, ours)
+    except Exception:
+        repaired = None
+
+    if repaired is not None and (canonical(repaired, stereo=False, neutral=True)
+                                 == canonical(theirs, stereo=False,
+                                              neutral=True)):
+        print("WARNING (bond orders differ): same molecule. The audit's bond "
+              "orders assign cleanly onto our heavy-atom graph and reproduce "
+              "the audit molecule exactly, so the connectivity is right and "
+              "the .mol2's BOND ORDERS are wrong -- the obabel kekulization "
+              "failure, not bad source data.")
+        print("  Proceeding: a docking box is built from COORDINATES, and "
+              "converting a file does not move atoms.")
+        print("  But do NOT take bond orders, aromaticity, protonation or "
+              "stereochemistry from this ligand downstream. Anything that "
+              "needs them -- a pharmacophore query above all -- must repair "
+              "them against a reference first (pharm_query.py refuses without "
+              "one) or take the ligand from the PDB entry.")
+        print(f"  repaired:      {canonical(repaired)}")
+        return 0
+
     print("FAIL: different molecule. The .mol2 for this entry is not the ligand "
           "the audit lists, so a box built on it is a box on the wrong "
           "chemistry. Take the ligand from the PDB entry instead.")
+    if repaired is None:
+        print("  (The audit's bond orders would not assign onto our graph at "
+              "all, so this is a connectivity difference, not a bond-order "
+              "misread.)")
     return 1
 
 
