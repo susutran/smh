@@ -108,6 +108,13 @@ def main():
     p.add_argument("--ca-break", type=float, default=4.5,
                    help="CA-CA distance above which consecutive residues are "
                         "reported as discontinuous (default: 4.5 A)")
+    p.add_argument("--ligand", type=Path, default=None,
+                   help="ligand.sdf. Checks that the co-crystal ligand "
+                        "actually lies inside the box and does not clash with "
+                        "the receptor -- which catches a receptor, box and "
+                        "ligand that have come from DIFFERENT structures, a "
+                        "failure that otherwise shows up only as nonsense "
+                        "contact distances.")
     p.add_argument("--list-lining", action="store_true",
                    help="print every box-lining residue, not a summary")
     a = p.parse_args()
@@ -186,6 +193,51 @@ def main():
     hx, hy, hz = box["size_x"] / 2, box["size_y"] / 2, box["size_z"] / 2
     print(f"\n--- box ---\n  center ({cx}, {cy}, {cz})"
           f"\n  size   ({box['size_x']}, {box['size_y']}, {box['size_z']})")
+
+    if a.ligand is not None:
+        lig = []
+        if a.ligand.is_file():
+            for line in open(a.ligand):
+                f = line.split()
+                if len(f) >= 4 and f[3].isalpha() and len(f[3]) <= 2:
+                    try:
+                        xyz = tuple(float(v) for v in f[:3])
+                    except ValueError:
+                        continue
+                    if f[3] != "H":
+                        lig.append(xyz)
+        print(f"\n--- co-crystal ligand vs this box and this receptor ---")
+        if not lig:
+            print(f"  could not read heavy atoms from {a.ligand}")
+        else:
+            inside = sum(1 for x, y, z in lig
+                         if abs(x - cx) <= hx and abs(y - cy) <= hy
+                         and abs(z - cz) <= hz)
+            gx = sum(v[0] for v in lig) / len(lig)
+            gy = sum(v[1] for v in lig) / len(lig)
+            gz = sum(v[2] for v in lig) / len(lig)
+            closest = min(
+                (math.dist(lv, rv), r["resname"], r["resnum"])
+                for lv in lig for r in residues for rv in r["atoms"])
+            print(f"  {len(lig)} ligand heavy atoms, "
+                  f"{inside} inside the box ({100.0 * inside / len(lig):.0f}%)")
+            print(f"  ligand centroid ({gx:.2f}, {gy:.2f}, {gz:.2f}); "
+                  f"box center ({cx}, {cy}, {cz}); "
+                  f"offset {math.dist((gx, gy, gz), (cx, cy, cz)):.2f} A")
+            print(f"  closest ligand-receptor heavy-atom distance "
+                  f"{closest[0]:.2f} A (to {closest[1]}{closest[2]})")
+            if inside < len(lig):
+                print("  FAIL: the ligand is not entirely inside the box. "
+                      "The box and the ligand are not from the same "
+                      "structure, or the box is too small. Nothing "
+                      "downstream of this is interpretable.")
+            if closest[0] < 2.0:
+                print(f"  FAIL: {closest[0]:.2f} A is shorter than any real "
+                      "intermolecular contact. The receptor and the ligand "
+                      "are not in the same frame -- almost always because "
+                      "they came from different template structures. Every "
+                      "receptor-contact column computed from them is "
+                      "meaningless.")
 
     lining = []
     for r in residues:
