@@ -2,29 +2,31 @@
 """Is the docking box at a subunit interface, and is the interface complete?
 
 Written for PKM2, whose actives are allosteric activators binding the A-A'
-subunit interaction interface rather than the catalytic site. A box on that
-pocket is only meaningful if BOTH protomers that form it are present in the
-receptor file. LIT-PCBA ships MOL2 files converted by openbabel, which can
-collapse several chains under one chain id, so counting chain ids is not
-enough: two protomers merged under one id show up as repeated residue
-numbers instead.
+subunit interaction interface rather than the catalytic site. A box there is
+only interpretable if BOTH protomers forming it are present in the receptor
+file.
+
+THE HARD PART IS COUNTING PROTOMERS, and two obvious ways both fail on the
+files LIT-PCBA ships:
+
+  * chain ids fail, because openbabel's MOL2 -> PDB conversion collapses
+    every chain under one id;
+  * residue-numbering restarts fail, because the same conversion renumbers
+    continuously across chains -- PKM2/4g1n comes out as a single chain 'A'
+    numbered 1-1020 with no gaps, which looks exactly like one long protomer;
+  * CA-CA distance breaks are ambiguous on their own, because a disordered
+    loop inside one chain gives the same signature as a chain break.
+
+So the primary test here is SEQUENCE SELF-REPEAT: two copies of the same
+protein make the one-letter sequence periodic. The period is found by
+autocorrelation over candidate lengths and reported with its identity, which
+is a number you can judge rather than a verdict you have to trust. CA-CA
+breaks are reported as supporting evidence, never as the decision.
 
 Read-only. Writes nothing.
 
     python3 src/check_interface.py data/litpcba/prepared/PKM2/receptor.pdb \
         --box data/litpcba/prepared/PKM2/receptor_box.json
-
-Reports:
-  1. chain ids and atom counts;
-  2. how many times each residue number occurs per chain -- a second copy of
-     the same numbering is a second protomer merged under one id;
-  3. which protomer each residue lining the box comes from, so a box at an
-     interface shows contributions from two, and a box inside one protomer
-     shows contributions from one.
-
-Protomers are inferred by walking the ATOM records in file order and starting
-a new protomer whenever the residue number goes backwards by more than
---reset, which is how concatenated chains appear.
 """
 import argparse
 import json
@@ -33,82 +35,145 @@ import sys
 from collections import Counter, OrderedDict
 from pathlib import Path
 
+THREE_TO_ONE = {
+    "ALA": "A", "ARG": "R", "ASN": "N", "ASP": "D", "CYS": "C", "GLN": "Q",
+    "GLU": "E", "GLY": "G", "HIS": "H", "ILE": "I", "LEU": "L", "LYS": "K",
+    "MET": "M", "PHE": "F", "PRO": "P", "SER": "S", "THR": "T", "TRP": "W",
+    "TYR": "Y", "VAL": "V", "MSE": "M", "SEC": "U", "PYL": "O",
+    "HSD": "H", "HSE": "H", "HSP": "H", "CYX": "C", "HID": "H", "HIE": "H",
+}
 
-def parse_atoms(path):
-    """Yield (chain, resnum, resname, x, y, z, protomer) in file order."""
-    atoms = []
-    protomer = 0
-    last = None
+
+def parse_residues(path):
+    """Residues in file order: list of dicts. Hydrogens dropped."""
+    residues = OrderedDict()
+    order = []
     for line in open(path):
         if not line.startswith(("ATOM", "HETATM")):
             continue
         name = line[12:16].strip()
-        if name.startswith("H"):
+        element = line[76:78].strip() or name[:1]
+        if element == "H" or name.startswith("H"):
             continue
-        chain = line[21]
         try:
             resnum = int(line[22:26])
-            x, y, z = (float(line[30 + 8 * i:38 + 8 * i]) for i in range(3))
+            xyz = tuple(float(line[30 + 8 * i:38 + 8 * i]) for i in range(3))
         except ValueError:
             continue
-        atoms.append([chain, resnum, line[17:20].strip(), x, y, z, protomer])
-        if last is not None and resnum < last - 50:
-            protomer += 1
-            atoms[-1][6] = protomer
-        last = resnum
-    return atoms
+        key = (line[21], resnum, line[26])
+        if key not in residues:
+            residues[key] = {"chain": line[21], "resnum": resnum,
+                             "resname": line[17:20].strip(), "atoms": [],
+                             "ca": None}
+            order.append(key)
+        residues[key]["atoms"].append(xyz)
+        if name == "CA":
+            residues[key]["ca"] = xyz
+    return [residues[k] for k in order]
+
+
+def best_period(seq, min_overlap=None):
+    """Best (period, identity, overlap) by autocorrelation of the sequence."""
+    n = len(seq)
+    if min_overlap is None:
+        # 150 on a real receptor; smaller on a short test case, or the scan
+        # has nothing to report at all.
+        min_overlap = max(20, min(150, n // 3))
+    best = (None, 0.0, 0)
+    for p in range(max(10, min_overlap // 4), n - min_overlap + 1):
+        overlap = n - p
+        if overlap < min_overlap:
+            break
+        same = sum(1 for i in range(overlap) if seq[i] == seq[i + p])
+        ident = same / overlap
+        if ident > best[1]:
+            best = (p, ident, overlap)
+    return best
 
 
 def main():
-    p = argparse.ArgumentParser(description=__doc__,
-                                formatter_class=argparse.RawDescriptionHelpFormatter)
+    p = argparse.ArgumentParser(
+        description=__doc__,
+        formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("receptor", type=Path, help="receptor.pdb")
     p.add_argument("--box", type=Path, default=None,
-                   help="receptor_box.json; without it only the chain and "
-                        "protomer survey is printed")
+                   help="receptor_box.json; without it only the protomer "
+                        "survey is printed")
     p.add_argument("--lining", type=float, default=5.0,
                    help="a residue lines the box if a heavy atom is within "
-                        "this distance of the box (default: 5.0 A)")
-    p.add_argument("--reset", type=int, default=50,
-                   help="a residue number dropping by more than this starts "
-                        "a new protomer (default: 50)")
+                        "this distance of it (default: 5.0 A)")
+    p.add_argument("--identity", type=float, default=0.90,
+                   help="sequence identity at which a repeat counts as "
+                        "another copy of the same protein (default: 0.90)")
+    p.add_argument("--ca-break", type=float, default=4.5,
+                   help="CA-CA distance above which consecutive residues are "
+                        "reported as discontinuous (default: 4.5 A)")
+    p.add_argument("--list-lining", action="store_true",
+                   help="print every box-lining residue, not a summary")
     a = p.parse_args()
 
     if not a.receptor.is_file():
         sys.exit(f"Error: file not found: {a.receptor}")
-
-    atoms = parse_atoms(a.receptor)
-    if not atoms:
+    residues = parse_residues(a.receptor)
+    if not residues:
         sys.exit(f"Error: no ATOM records parsed from {a.receptor}")
 
     print(f"receptor: {a.receptor}")
-    print(f"heavy atoms: {len(atoms)}")
+    print(f"residues: {len(residues)}   "
+          f"heavy atoms: {sum(len(r['atoms']) for r in residues)}")
 
-    chains = Counter(at[0] for at in atoms)
-    print("\n--- chain ids ---")
+    chains = Counter(r["chain"] for r in residues)
+    print("\n--- chain ids (unreliable: openbabel merges chains) ---")
     for c, n in sorted(chains.items()):
-        print(f"  '{c}': {n} atoms")
+        print(f"  '{c}': {n} residues")
 
-    # Protomers: recomputed here so --reset is honoured.
-    protomer = 0
-    last = None
-    for at in atoms:
-        if last is not None and at[1] < last - a.reset:
-            protomer += 1
-        at[6] = protomer
-        last = at[1]
+    nums = [r["resnum"] for r in residues]
+    restarts = sum(1 for i in range(1, len(nums)) if nums[i] < nums[i - 1])
+    print(f"\n--- residue numbering ---\n  range {min(nums)}-{max(nums)}, "
+          f"{restarts} restart(s), "
+          f"{'contiguous' if max(nums) - min(nums) + 1 == len(set(nums)) else 'has gaps'}")
+    if restarts == 0:
+        print("  numbering is continuous, so numbering alone CANNOT count "
+              "protomers here. Using the sequence test below instead.")
 
-    prot = OrderedDict()
-    for at in atoms:
-        prot.setdefault(at[6], set()).add((at[0], at[1]))
-    print(f"\n--- protomers (residue numbering restarts, --reset {a.reset}) ---")
-    for k, residues in prot.items():
-        nums = sorted(n for _, n in residues)
-        print(f"  protomer {k}: {len(residues)} residues, "
-              f"numbering {nums[0]}-{nums[-1]}")
-    n_prot = len(prot)
-    print(f"\n  => {n_prot} protomer(s) in this file.")
-    if n_prot < 2:
+    seq = "".join(THREE_TO_ONE.get(r["resname"], "X") for r in residues)
+    period, ident, overlap = best_period(seq)
+    print("\n--- sequence self-repeat (primary test) ---")
+    if period is None:
+        print("  sequence too short to test for a repeat.")
+        n_copies, split = 1, None
+    else:
+        print(f"  best period {period} residues, identity {ident:.3f} "
+              f"over {overlap} aligned positions")
+        if ident >= a.identity:
+            n_copies = max(1, round(len(residues) / period))
+            split = period
+            print(f"  => the sequence repeats: {n_copies} copies of a "
+                  f"~{period}-residue chain in one merged chain id.")
+        else:
+            n_copies, split = 1, None
+            print(f"  => no repeat at or above identity {a.identity}: "
+                  f"a single copy of the protein.")
+
+    breaks = []
+    for i in range(1, len(residues)):
+        c0, c1 = residues[i - 1]["ca"], residues[i]["ca"]
+        if c0 and c1 and math.dist(c0, c1) > a.ca_break:
+            breaks.append((i, residues[i - 1]["resnum"], residues[i]["resnum"],
+                           math.dist(c0, c1)))
+    print(f"\n--- CA-CA discontinuities > {a.ca_break} A "
+          f"(supporting evidence only: a disordered loop looks the same as a "
+          f"chain break) ---\n  {len(breaks)} found")
+    for idx, r0, r1, d in breaks[:12]:
+        print(f"    after residue {r0} -> {r1} (position {idx}): {d:.1f} A")
+    if len(breaks) > 12:
+        print(f"    ... and {len(breaks) - 12} more")
+
+    # Assign each residue to a protomer by position in file order.
+    for i, r in enumerate(residues):
+        r["protomer"] = (i // split) if split else 0
+    print(f"\n  => {n_copies} protomer(s) in this file.")
+    if n_copies < 2:
         print("  WARNING: one protomer only. A subunit-interface pocket is "
               "half-formed here, and any score computed in it is not "
               "interpretable as binding at that interface.")
@@ -122,39 +187,46 @@ def main():
     print(f"\n--- box ---\n  center ({cx}, {cy}, {cz})"
           f"\n  size   ({box['size_x']}, {box['size_y']}, {box['size_z']})")
 
-    lining = {}
-    for chain, resnum, resname, x, y, z, pm in atoms:
-        # Distance from the point to the box, 0 inside it.
-        d = math.dist(
-            (0.0, 0.0, 0.0),
-            (max(0.0, abs(x - cx) - hx),
-             max(0.0, abs(y - cy) - hy),
-             max(0.0, abs(z - cz) - hz)))
+    lining = []
+    for r in residues:
+        d = min(math.dist((0.0, 0.0, 0.0),
+                          (max(0.0, abs(x - cx) - hx),
+                           max(0.0, abs(y - cy) - hy),
+                           max(0.0, abs(z - cz) - hz)))
+                for x, y, z in r["atoms"])
         if d <= a.lining:
-            key = (pm, chain, resnum, resname)
-            lining[key] = min(lining.get(key, 1e9), d)
+            lining.append((d, r))
+    if not lining:
+        print(f"\n  no residue within {a.lining} A of the box. Check the box.")
+        return
 
-    by_prot = Counter(k[0] for k in lining)
+    by_prot = Counter(r["protomer"] for _, r in lining)
     print(f"\n--- residues lining the box (within {a.lining} A) ---")
     print(f"  {len(lining)} residues from {len(by_prot)} protomer(s)")
     for pm, n in sorted(by_prot.items()):
-        share = 100.0 * n / len(lining)
-        print(f"    protomer {pm}: {n} residues ({share:.0f}%)")
-    for (pm, chain, resnum, resname), d in sorted(lining.items(),
-                                                  key=lambda kv: kv[1])[:20]:
-        print(f"      protomer {pm} {resname}{resnum} chain '{chain}'  {d:.2f} A")
+        rs = sorted(r["resnum"] for _, r in lining if r["protomer"] == pm)
+        print(f"    protomer {pm}: {n} residues "
+              f"({100.0 * n / len(lining):.0f}%), numbers {rs[0]}-{rs[-1]}")
+    if a.list_lining:
+        for pm in sorted(by_prot):
+            rs = sorted((r["resnum"], r["resname"])
+                        for _, r in lining if r["protomer"] == pm)
+            print(f"    protomer {pm}: "
+                  + " ".join(f"{nm}{n}" for n, nm in rs))
 
     print()
     if len(by_prot) >= 2 and min(by_prot.values()) >= 3:
-        print("  VERDICT: the box sits at an interface -- both protomers "
-              "contribute residues to it.")
-    elif n_prot >= 2:
-        print("  VERDICT: the file has more than one protomer, but the box is "
+        mn = min(by_prot.values())
+        print(f"  VERDICT: the box straddles an interface -- "
+              f"{len(by_prot)} protomers contribute, the smallest "
+              f"{mn} residues.")
+    elif n_copies >= 2:
+        print("  VERDICT: more than one protomer is present, but the box is "
               "lined by only one of them, so this box is INSIDE a protomer, "
               "not at the interface. Check the template choice.")
     else:
-        print("  VERDICT: cannot be an interface box -- only one protomer is "
-              "present.")
+        print("  VERDICT: cannot be an interface box -- only one copy of the "
+              "protein is present.")
 
 
 if __name__ == "__main__":
