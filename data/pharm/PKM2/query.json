@@ -1,0 +1,52 @@
+{
+  "points": [
+    {
+      "name": "HydrogenDonor",
+      "x": 1.986,
+      "y": -16.538,
+      "z": 48.225,
+      "radius": 0.5,
+      "enabled": true,
+      "vector_on": 0,
+      "svector": null,
+      "minsize": "",
+      "maxsize": ""
+    },
+    {
+      "name": "HydrogenAcceptor",
+      "x": -0.573,
+      "y": -16.965,
+      "z": 48.359,
+      "radius": 0.5,
+      "enabled": true,
+      "vector_on": 0,
+      "svector": null,
+      "minsize": "",
+      "maxsize": ""
+    },
+    {
+      "name": "HydrogenAcceptor",
+      "x": 2.636,
+      "y": -17.587,
+      "z": 45.386,
+      "radius": 0.5,
+      "enabled": true,
+      "vector_on": 0,
+      "svector": null,
+      "minsize": "",
+      "maxsize": ""
+    },
+    {
+      "name": "Aromatic",
+      "x": 0.253,
+      "y": -16.647,
+      "z": 44.477,
+      "radius": 1.1,
+      "enabled": true,
+      "vector_on": 0,
+      "svector": null,
+      "minsize": "",
+      "maxsize": ""
+    }
+  ]
+}

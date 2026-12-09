@@ -149,7 +149,7 @@ def main():
     p.add_argument("--lining", type=float, default=5.0,
                    help="a residue lines the box if a heavy atom is within "
                         "this distance of it (default: 5.0 A)")
-    p.add_argument("--identity", type=float, default=0.90,
+    p.add_argument("--identity", type=float, default=0.80,
                    help="sequence identity at which a repeat counts as "
                         "another copy of the same protein (default: 0.90)")
     p.add_argument("--ca-break", type=float, default=4.5,
@@ -223,13 +223,48 @@ def main():
     if len(breaks) > 12:
         print(f"    ... and {len(breaks) - 12} more")
 
-    # Assign each residue to a protomer by position in file order.
-    for i, r in enumerate(residues):
-        r["protomer"] = (i // split) if split else 0
-    print(f"\n  => {n_copies} protomer(s) in this file.")
+    # Grouping. Chain ids are unreliable only in openbabel-converted files,
+    # where they are all one id; where a file DOES carry several, they are the
+    # best evidence there is. So: chain ids first, then numbering restarts,
+    # then the sequence period.
+    if len(chains) > 1:
+        groups = sorted(chains)
+        for r in residues:
+            r["protomer"] = groups.index(r["chain"])
+        basis = f"chain ids ({', '.join(repr(c) for c in groups)})"
+    elif restarts > 0:
+        pm = 0
+        last = None
+        for r in residues:
+            if last is not None and r["resnum"] < last:
+                pm += 1
+            r["protomer"] = pm
+            last = r["resnum"]
+        basis = f"{restarts} residue-numbering restart(s)"
+    elif split:
+        for i, r in enumerate(residues):
+            r["protomer"] = i // split
+        basis = f"a sequence period of {split} residues"
+    else:
+        for r in residues:
+            r["protomer"] = 0
+        basis = "no repeat signal of any kind"
+    n_copies = len({r["protomer"] for r in residues})
+
+    print("\n--- how many copies of the protein? evidence, then a reading ---")
+    print(f"  chain ids:            {len(chains)}")
+    print(f"  numbering restarts:   {restarts}")
+    print(f"  CA-CA breaks:         {len(breaks)}")
+    print(f"  best sequence period: "
+          + (f"{period} residues at identity {ident:.3f}"
+             if period else "not testable"))
+    print(f"  residues:             {len(residues)}")
+    print(f"\n  READING: {n_copies} copy/copies, grouped by {basis}.")
+    print("  These signals are reported so you can disagree with the reading. "
+          "Where they conflict, believe the evidence, not this line.")
     if n_copies < 2:
-        print("  WARNING: one protomer only. A subunit-interface pocket is "
-              "half-formed here, and any score computed in it is not "
+        print("  If this protein's site lies at a subunit interface, one copy "
+              "means the pocket is half-formed and nothing computed in it is "
               "interpretable as binding at that interface.")
 
     if a.box is None:
@@ -299,33 +334,53 @@ def main():
         print(f"\n  no residue within {a.lining} A of the box. Check the box.")
         return
 
-    by_prot = Counter(r["protomer"] for _, r in lining)
+    WATERS = {"HOH", "WAT", "DOD", "H2O"}
+
+    def kind(r):
+        if r["resname"] in WATERS:
+            return "water"
+        return "protein" if r["resname"] in THREE_TO_ONE else "hetero"
+
+    counts = Counter(kind(r) for _, r in lining)
+    prot_lining = [(d, r) for d, r in lining if kind(r) == "protein"]
     print(f"\n--- residues lining the box (within {a.lining} A) ---")
-    print(f"  {len(lining)} residues from {len(by_prot)} protomer(s)")
+    print(f"  {len(lining)} total: "
+          + ", ".join(f"{n} {k}" for k, n in sorted(counts.items())))
+    print(f"  COUNT TO QUOTE: {len(prot_lining)} unique protein residues "
+          f"(waters and heteroatoms excluded)")
+    if not prot_lining:
+        return
+    by_prot = Counter(r["protomer"] for _, r in prot_lining)
     for pm, n in sorted(by_prot.items()):
-        rs = sorted(r["resnum"] for _, r in lining if r["protomer"] == pm)
-        print(f"    protomer {pm}: {n} residues "
-              f"({100.0 * n / len(lining):.0f}%), numbers {rs[0]}-{rs[-1]}")
+        rs = sorted(r["resnum"] for _, r in prot_lining if r["protomer"] == pm)
+        chs = sorted({r["chain"] for _, r in prot_lining
+                      if r["protomer"] == pm})
+        print(f"    copy {pm} (chain {'/'.join(repr(c) for c in chs)}): "
+              f"{n} residues ({100.0 * n / len(prot_lining):.0f}%), "
+              f"numbers {rs[0]}-{rs[-1]}")
+    het = sorted({(r["chain"], r["resnum"], r["resname"])
+                  for _, r in lining if kind(r) == "hetero"})
+    if het:
+        print("    heteroatoms in the box: "
+              + " ".join(f"{nm}{n}[{c}]" for c, n, nm in het))
     if a.list_lining:
         for pm in sorted(by_prot):
-            rs = sorted((r["resnum"], r["resname"])
-                        for _, r in lining if r["protomer"] == pm)
-            print(f"    protomer {pm}: "
-                  + " ".join(f"{nm}{n}" for n, nm in rs))
+            rs = sorted((r["chain"], r["resnum"], r["resname"])
+                        for _, r in prot_lining if r["protomer"] == pm)
+            print(f"    copy {pm}: "
+                  + " ".join(f"{nm}{n}[{c}]" for c, n, nm in rs))
 
     print()
     if len(by_prot) >= 2 and min(by_prot.values()) >= 3:
-        mn = min(by_prot.values())
-        print(f"  VERDICT: the box straddles an interface -- "
-              f"{len(by_prot)} protomers contribute, the smallest "
-              f"{mn} residues.")
+        print(f"  READING: the box straddles an interface -- {len(by_prot)} "
+              f"copies contribute protein residues, the smallest "
+              f"{min(by_prot.values())}.")
     elif n_copies >= 2:
-        print("  VERDICT: more than one protomer is present, but the box is "
-              "lined by only one of them, so this box is INSIDE a protomer, "
-              "not at the interface. Check the template choice.")
+        print("  READING: more than one copy is present, but only one lines "
+              "the box, so this box is inside a single copy.")
     else:
-        print("  VERDICT: cannot be an interface box -- only one copy of the "
-              "protein is present.")
+        print("  READING: only one copy of the protein is present, so this "
+              "box cannot show an interface even if the real site is one.")
 
 
 if __name__ == "__main__":

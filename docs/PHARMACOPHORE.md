@@ -656,3 +656,85 @@ pharm_match.py       ->  out/pharm_hits_<T>.csv   (ligand_id,rmsd)
 downstream changes. `pharm_hits.py` is still the right tool if the hosted
 pharmit server is ever used instead; it is not needed on this path, because
 `pharm_match.py` writes the contract directly.
+
+---
+
+## PKM2 query (fixed 2026-12-09, BEFORE any PKM2 screen was run)
+
+**This target is EXPLORATORY and outside `PREREG.md`.** It was chosen after the
+ESR1_ant and MAPK1 results were known. Nothing here is pre-registered; it is recorded
+in advance so that the query cannot be revised after seeing an enrichment number.
+
+### Template
+
+**4G1N, co-crystal ligand NZT**
+(`O=C(c1ccc(NS(=O)(=O)c2cccc3cccnc23)cc1)N1CCN(c2cnccn2)CC1`), a quinoline-8-sulfonamide
+anilide with a pyrazinyl-piperazine amide. Chosen by susu on documented grounds — the
+structure the literature treats as this LIT-PCBA target's reference — and **fixed before
+any similarity number was computed.** `3gqy`/DZG was only the alphabetical default
+`litpcba_receptor.sh` falls back to and was not chosen on the basis of any result.
+
+Bond orders were repaired from the SMILES reference before feature perception
+(C24H22N6O3S, 34 heavy atoms, 38 bonds, 4 aromatic rings on both sides; coordinates
+untouched). This matters because obabel reports "Failed to kekulize aromatic bonds" on
+LIT-PCBA's MOL2, and aromatic-feature perception is exactly what that would corrupt.
+
+### Selection rule, stated as a rule rather than a judgement
+
+> Take every pharmit-assignable hydrogen-bond feature whose nearest receptor N/O/S is
+> within 3.5 A, plus one Aromatic ring: the most buried ring that does not already carry
+> a selected feature and is not the scaffold linker.
+
+Applied to `out/pharm/PKM2_features.csv` that yields exactly four points:
+
+| point | type | atom role | x, y, z | nearest polar | radius |
+|---|---|---|---|---|---|
+| 1  | HydrogenDonor    | sulfonamide N-H       | 1.986, -16.538, 48.225 | 2.71 A to O | 0.5 |
+| 3  | HydrogenAcceptor | sulfonyl oxygen       | -0.573, -16.965, 48.359 | 2.41 A to N | 0.5 |
+| 8  | HydrogenAcceptor | quinoline ring N      | 2.636, -17.587, 45.386 | 3.30 A to O | 0.5 |
+| 11 | Aromatic         | quinoline benzo ring  | 0.253, -16.647, 44.477 | 4.08 A (contact) | 1.1 |
+
+Radii are pharmit's defaults for each type, unscaled.
+
+### Why each rejected feature was rejected
+
+- **point 2 (Donor, atom 8): HARD EXCLUSION.** RDKit assigns it; pharmit's own SMARTS do
+  not, and pharmit's definitions are what the screen implements.
+- **points 6, 7, 9 (pyrazine ring and its two N):** no receptor contact at all (4.8 to
+  8.4 A). This is the solubilising tail pointing at solvent. Features there would encode
+  formulation chemistry, not recognition.
+- **point 5 (amide carbonyl O):** contacts the receptor at 3.37 A but its nearest polar
+  partner is 4.06 A away, so it is not making a hydrogen bond. It would have been the
+  single best point for *spreading* the query geometrically (8.97 A from point 11) and was
+  rejected anyway, because spreading the query is not an interaction argument.
+- **point 4 (the second sulfonyl oxygen):** redundant with point 3. Both oxygens of one
+  sulfonyl; constraining both over-determines the sulfonamide's rotation.
+- **point 10 (quinoline pyridine ring):** its centroid lies on the same ring as the
+  already-selected quinoline N (point 8).
+- **point 12 (central phenyl):** the scaffold linker. Its position mainly encodes
+  molecular length, and this project's principal finding is that scoring is confounded
+  with molecular size, so length is the last thing to build into a query.
+- **points 13-17 (hydrophobes and lumped hydrophobes):** each sits on an aromatic ring
+  already represented, or on a ring excluded above.
+
+### Two limitations, recorded now
+
+1. **The contact column is ONE-SIDED.** LIT-PCBA's `4g1n_protein.mol2` contains a single
+   518-residue protomer, and PKM2's activator site lies at the A-A' subunit interface, so
+   every feature pointing toward the absent partner chain reads as solvent-exposed when it
+   is not. All nine PKM2 structures LIT-PCBA distributes are single protomers
+   (513-520 residues). The query is points on the ligand, so the screen itself is
+   unaffected; only this selection step is.
+   **No docking score should ever be computed in this box.**
+2. **This query is spatially COMPACT and should therefore be permissive.** Maximum
+   pairwise distance 4.42 A, against 10.4 A for the ESR1_ant query. That is a property of
+   the molecule — PKM2's buried half is small and all its hydrogen bonding is around the
+   sulfonamide — not a choice. **Prediction recorded in advance: a higher raw hit rate
+   than ESR1_ant's 19 of 3,916.** The question to ask of the result is whether actives are
+   enriched among the hits, not whether the hit list is short.
+
+### Pre-specified variant, so it is not a later discretionary choice
+
+If a sensitivity run is wanted, the one to run is **the same query with point 8 disabled**
+(three points: donor, sulfonyl acceptor, aromatic), which is the closest analogue of the
+ESR1_ant query's shape. Any other variant is a new query and must be reported as one.
