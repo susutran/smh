@@ -31,6 +31,7 @@ Read-only. Writes nothing.
 import argparse
 import json
 import math
+import re
 import sys
 from collections import Counter, OrderedDict
 from pathlib import Path
@@ -44,8 +45,53 @@ THREE_TO_ONE = {
 }
 
 
+def parse_mol2_residues(path):
+    """Same, for a MOL2 @<TRIPOS>ATOM block.
+
+    Reads the file LIT-PCBA actually ships, so the protomer count does not
+    depend on an openbabel conversion that renumbers and merges chains.
+    Columns are: id name x y z type subst_id subst_name [charge], and the
+    residue is subst_name, e.g. ALA10. Chain ids do not exist in MOL2, so
+    every residue is reported under '-'.
+    """
+    residues = OrderedDict()
+    order = []
+    in_atoms = False
+    for line in open(path):
+        if line.startswith("@<TRIPOS>"):
+            in_atoms = line.strip() == "@<TRIPOS>ATOM"
+            continue
+        if not in_atoms:
+            continue
+        f = line.split()
+        if len(f) < 8:
+            continue
+        element = f[5].split(".")[0]
+        if element == "H":
+            continue
+        try:
+            xyz = tuple(float(v) for v in f[2:5])
+        except ValueError:
+            continue
+        m = re.match(r"([A-Za-z]+)(-?\d+)", f[7])
+        if not m:
+            continue
+        resname, resnum = m.group(1).upper(), int(m.group(2))
+        key = ("-", resnum, resname)
+        if key not in residues:
+            residues[key] = {"chain": "-", "resnum": resnum,
+                             "resname": resname, "atoms": [], "ca": None}
+            order.append(key)
+        residues[key]["atoms"].append(xyz)
+        if f[1].upper() == "CA":
+            residues[key]["ca"] = xyz
+    return [residues[k] for k in order]
+
+
 def parse_residues(path):
     """Residues in file order: list of dicts. Hydrogens dropped."""
+    if path.suffix.lower() == ".mol2":
+        return parse_mol2_residues(path)
     residues = OrderedDict()
     order = []
     for line in open(path):
@@ -95,7 +141,8 @@ def main():
     p = argparse.ArgumentParser(
         description=__doc__,
         formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("receptor", type=Path, help="receptor.pdb")
+    p.add_argument("receptor", type=Path,
+                   help="receptor.pdb, or a LIT-PCBA <pdbid>_protein.mol2")
     p.add_argument("--box", type=Path, default=None,
                    help="receptor_box.json; without it only the protomer "
                         "survey is printed")
