@@ -21,9 +21,9 @@ from rdkit.Chem import AllChem
 # A "series" that shares a wide three-point motif, and distractors that do not.
 # Wide: phenol - ring - distal amine, three features far apart.
 SERIES = [
-    "Oc1ccc(CCCCCCN)cc1", "Oc1ccc(CCCCCCNC)cc1", "Oc1ccc(CCCCCCCN)cc1",
-    "Oc1ccc(CCCCCCN(C)C)cc1", "Oc1ccc(CCCCCCCNC)cc1",
-    "Oc1ccc(CCCCCCCCN)cc1",
+    "Oc1ccc(CCC(=O)NCCCN)cc1", "Oc1ccc(CCC(=O)NCCCNC)cc1",
+    "Oc1ccc(CCCC(=O)NCCCN)cc1", "Oc1ccc(CCC(=O)NCCCCN)cc1",
+    "Oc1ccc(CCC(=O)NCCCN(C)C)cc1", "Oc1ccc(CCCC(=O)NCCCNC)cc1",
 ]
 # Compact or differently shaped: three features, but not that triangle.
 DISTRACTORS = [
