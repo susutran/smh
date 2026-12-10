@@ -1,0 +1,59 @@
+{
+  "base_rate": 0.020439448134900357,
+  "baseline": "cnnaffinity",
+  "caveat": "All triangles come from one template molecule and their hit sets overlap heavily, so k is corroboration, not independent evidence.",
+  "hits": "out/crystaltri_ESR1_ant_hits.csv",
+  "library_actives": 80,
+  "library_inactives": 3834,
+  "library_molecules": 3914,
+  "mean_k_actives": 5.3375,
+  "mean_k_difference": 1.9490745568300318,
+  "mean_k_difference_ci": [
+    0.6739735401459857,
+    3.3429646767466106
+  ],
+  "mean_k_inactives": 3.3884254431699685,
+  "metrics": {
+    "AUC": [
+      0.6492440041710115,
+      0.5915683247523462,
+      0.70387305298488
+    ],
+    "BEDROC(a=100.0)": [
+      0.009952289189129172,
+      0.0014100173932357712,
+      0.026132026500145403
+    ],
+    "EF0.5%": [
+      0.0,
+      48.95,
+      2.0
+    ],
+    "EF1%": [
+      0.0,
+      48.95,
+      5.0
+    ],
+    "EF5%": [
+      1.6372165532879819,
+      19.979591836734695,
+      27.0
+    ],
+    "dAUC_vs_cnnaffinity": [
+      -0.12665297339593118,
+      -0.1769759063641105,
+      -0.07799776669274915
+    ],
+    "dBEDROC(a=100.0)_vs_cnnaffinity": [
+      -0.14686300304879044,
+      -0.2387776516806698,
+      -0.065054377467504
+    ]
+  },
+  "n_triangles": 56,
+  "seed": 61453,
+  "target": "ESR1_ant",
+  "union_actives": 61,
+  "union_expected_actives": 41.512519161982624,
+  "union_molecules": 2031
+}

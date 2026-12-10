@@ -1,0 +1,22 @@
+scores:  out/scores_ESR1_ant.csv
+ligands: 3916 (80 actives, 3836 inactives)
+failed-score policy: worst
+bootstrap: 2000 (seed 61453), 95% percentile intervals
+
+method                                     auc                       ef1                       ef5                    bedroc
+----------------------------------------------------------------------------------------------------------------------------
+vina                       0.679 [0.608,0.745]       3.671 [0.000,8.566]       2.997 [1.498,4.495]       0.092 [0.029,0.172]
+cnnscore                   0.582 [0.510,0.655]      8.566 [3.671,14.685]       3.996 [2.497,5.750]       0.178 [0.083,0.282]
+cnnaffinity                0.776 [0.724,0.820]      6.119 [1.224,11.014]       4.995 [2.997,6.743]       0.157 [0.071,0.251]
+cnn_vs                     0.695 [0.626,0.758]     14.685 [8.566,22.027]       5.494 [3.496,7.243]       0.301 [0.186,0.415]
+
+EF ceilings at this active ratio: EF0.5%_max=49.0, EF1%_max=49.0, EF5%_max=20.0
+
+paired differences vs cnnaffinity (CI excluding 0 = a real difference on these ligands):
+  BEDROC alpha=100 is the pre-registered headline, so it is printed first.
+  vina               dBEDROC -0.064 [-0.177,+0.052]   dAUC -0.097 [-0.157,-0.040]
+                     dEF1%   -2.45 [-8.57,+4.89]   dEF5%   -2.00 [-4.00,+0.25]
+  cnnscore           dBEDROC +0.022 [-0.078,+0.121]   dAUC -0.194 [-0.269,-0.116]
+                     dEF1%   +2.45 [-2.45,+8.57]   dEF5%   -1.00 [-2.75,+1.00]
+  cnn_vs             dBEDROC +0.144 [+0.039,+0.237]   dAUC -0.081 [-0.141,-0.020]
+                     dEF1%   +8.57 [+2.45,+15.91]   dEF5%   +0.50 [-1.25,+2.00]

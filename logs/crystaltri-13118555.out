@@ -1,0 +1,264 @@
+=== pharm_crystal_triangles ESR1_ant 2026-12-09T19:07:00-06:00 ===
+ligand:   data/ESR1/AIH_native.sdf
+library:  10 file(s)
+scores:   out/scores_ESR1_ant.csv
+ref:      data/pharm/ESR1_ant/query.json
+cpus:     16
+
+
+################ pass: neutral ################
+out/scores_ESR1_ant.csv: 3916 ligands, 80 actives; top-ranked set 80 by cnnaffinity
+
+reading source molecule file(s) ...
+  AIH_native: 34 atoms, 8 candidate features Aromatic, HydrogenAcceptor, HydrogenDonor
+  group crystal              1 sources
+
+reading library and caching features ...
+  library: 20000 conformers, 1387 molecules, 0.1 min
+  library: 40000 conformers, 3060 molecules, 0.2 min
+  51240 conformers of 3914 molecules; 80 actives, 80 top-ranked (base rates 2.04%, 2.04%)
+  GNINA percentiles for 3914 of 3914 molecules
+
+56 triangles from 1 source molecule(s), on 16 process(es) (cap 200 per molecule) ...
+  crystal AIH_native: 56 screened of 56 admissible, from 8 features
+  [2/56] 0.0 min
+  [4/56] 0.1 min
+  [6/56] 0.1 min
+  [8/56] 0.1 min
+  [10/56] 0.1 min
+  [12/56] 0.1 min
+  [14/56] 0.1 min
+  [16/56] 0.1 min
+  [18/56] 0.1 min
+  [20/56] 0.1 min
+  [22/56] 0.2 min
+  [24/56] 0.2 min
+  [26/56] 0.2 min
+  [28/56] 0.2 min
+  [30/56] 0.2 min
+  [32/56] 0.2 min
+  [34/56] 0.2 min
+  [36/56] 0.2 min
+  [38/56] 0.2 min
+  [40/56] 0.3 min
+  [42/56] 0.3 min
+  [44/56] 0.3 min
+  [46/56] 0.3 min
+  [48/56] 0.3 min
+  [50/56] 0.3 min
+  [52/56] 0.3 min
+  [54/56] 0.4 min
+  [56/56] 0.4 min
+  56 screens in 0.4 min (0.46 s each)
+
+every triangle of AIH_native (library 3914 molecules, 80 actives, base rate 2.04%)
+  rank  perim types                                                 hits  act  chance
+     1   32.6 HydrogenDonor|HydrogenDonor|HydrogenAcceptor             3    0   0.061
+     2  29.24 Aromatic|HydrogenDonor|HydrogenAcceptor                  8    0   0.164
+     3  29.05 HydrogenDonor|Aromatic|HydrogenAcceptor                 11    0   0.225
+     4  28.19 HydrogenDonor|HydrogenDonor|HydrogenAcceptor             8    0   0.164
+     5  27.13 HydrogenAcceptor|HydrogenDonor|HydrogenAcceptor         33    0   0.675
+     6  25.61 Aromatic|Aromatic|HydrogenAcceptor                      69    1    1.41
+     7  25.25 HydrogenDonor|HydrogenDonor|Aromatic                    14    0   0.286
+     8  24.75 HydrogenAcceptor|HydrogenDonor|HydrogenAcceptor         87    2   1.778
+     9  24.74 HydrogenAcceptor|HydrogenDonor|HydrogenDonor            36    0   0.736
+    10  24.46 HydrogenDonor|Aromatic|HydrogenAcceptor                 55    1   1.124
+    11  24.29 Aromatic|HydrogenDonor|HydrogenAcceptor                 58    1   1.185
+    12  23.72 Aromatic|HydrogenDonor|HydrogenDonor                    72    1   1.472
+    13  23.55 HydrogenAcceptor|Aromatic|HydrogenAcceptor             217    6   4.435
+    14  23.34 HydrogenDonor|Aromatic|HydrogenDonor                    72    1   1.472
+    15  23.19 HydrogenDonor|Aromatic|HydrogenAcceptor                 77    1   1.574
+    16  23.08 Aromatic|HydrogenDonor|HydrogenAcceptor                122    3   2.494
+    17  22.73 HydrogenDonor|Aromatic|HydrogenAcceptor                 98    2   2.003
+    18  22.38 Aromatic|HydrogenDonor|HydrogenAcceptor                146    4   2.984
+    19   22.2 HydrogenDonor|HydrogenAcceptor|HydrogenAcceptor        230    2   4.701
+    20  21.74 HydrogenAcceptor|HydrogenDonor|HydrogenAcceptor         90    1    1.84
+    21  21.46 HydrogenDonor|HydrogenAcceptor|HydrogenAcceptor        123    0   2.514
+    22  20.88 HydrogenAcceptor|Aromatic|HydrogenAcceptor             299    8   6.111
+    23   20.8 Aromatic|HydrogenDonor|Aromatic                         95    5   1.942
+    24  20.77 HydrogenDonor|Aromatic|Aromatic                        107    6   2.187
+    25  20.65 HydrogenAcceptor|HydrogenDonor|HydrogenAcceptor        205    4    4.19
+    26  20.48 Aromatic|Aromatic|HydrogenAcceptor                     171    9   3.495
+    27  19.92 Aromatic|Aromatic|HydrogenAcceptor                     199   11   4.067
+    28  19.87 Aromatic|Aromatic|HydrogenAcceptor                     242   10   4.946
+    29  19.74 HydrogenAcceptor|Aromatic|HydrogenDonor                154    4   3.148
+    30   19.5 HydrogenAcceptor|HydrogenDonor|Aromatic                219    7   4.476
+    31  19.43 Aromatic|HydrogenAcceptor|HydrogenAcceptor             401   14   8.196
+    32   19.4 Aromatic|HydrogenAcceptor|HydrogenAcceptor             160    5    3.27
+    33  18.77 Aromatic|Aromatic|HydrogenDonor                        113    3    2.31
+    34  18.76 HydrogenDonor|Aromatic|HydrogenAcceptor                318    8     6.5
+    35  18.71 Aromatic|HydrogenDonor|HydrogenAcceptor                283    7   5.784
+    36  18.42 Aromatic|HydrogenDonor|Aromatic                        152    2   3.107
+    37  18.23 HydrogenAcceptor|HydrogenAcceptor|HydrogenAcceptor     492   13  10.056
+    38  18.18 HydrogenAcceptor|Aromatic|HydrogenAcceptor             536   14  10.956
+    39  17.98 HydrogenAcceptor|Aromatic|HydrogenAcceptor             472   16   9.647
+    40  17.76 HydrogenAcceptor|HydrogenDonor|Aromatic                382    7   7.808
+    41   17.2 Aromatic|HydrogenDonor|HydrogenAcceptor                298    6   6.091
+    42  17.02 HydrogenDonor|Aromatic|HydrogenAcceptor                410    8    8.38
+    43  16.39 HydrogenAcceptor|HydrogenDonor|Aromatic                450    7   9.198
+    44  16.23 Aromatic|Aromatic|Aromatic                              94   12   1.921
+    45  16.23 HydrogenAcceptor|Aromatic|HydrogenAcceptor             523   20   10.69
+    46  15.36 HydrogenAcceptor|Aromatic|HydrogenDonor                344    7   7.031
+    47  14.94 Aromatic|HydrogenDonor|Aromatic                        220    5   4.497
+    48  14.89 Aromatic|Aromatic|HydrogenAcceptor                     424   17   8.666
+    49  14.41 HydrogenAcceptor|Aromatic|Aromatic                     405   29   8.278
+    50  14.02 Aromatic|Aromatic|HydrogenAcceptor                     441   15   9.014
+    51  13.79 Aromatic|HydrogenDonor|Aromatic                        259    6   5.294
+    52  13.24 HydrogenAcceptor|Aromatic|Aromatic                     610   32  12.468
+    53  12.77 HydrogenAcceptor|Aromatic|HydrogenAcceptor             788   19  16.106
+    54  11.44 Aromatic|HydrogenAcceptor|HydrogenAcceptor             611   26  12.489
+    55  11.42 HydrogenAcceptor|Aromatic|Aromatic                     512   32  10.465
+    56  11.04 HydrogenAcceptor|Aromatic|HydrogenDonor                407    7   8.319
+  MAX actives retrieved by any single triangle: 32 (triangle 0+3+5, 610 hits, chance 12.468)
+  over all 56 triangles: 13425 hits, 427 actives, chance 274.40
+  closest enumerated triangle to data/pharm/ESR1_ant/query.json is 1+2+7 (sum of nearest-point distances 0.00 A): 146 hits, 4 actives, types Aromatic|HydrogenDonor|HydrogenAcceptor
+
+=== RESULT ==========================================================
+
+crystal  (1 sources, median 56 triangles each, 0 hit the cap)
+  GNINA-selected             3 hits | actives    0 vs chance   0.06 (ratio 0.0, CI [0.00,3.69]) | top-ranked 1 vs chance 0.06 (ratio 16.39)
+  randomly chosen          472 hits | actives   16 vs chance   9.65 (ratio 1.66, CI [9.15,25.98]) | top-ranked 37 vs chance 9.65 (ratio 3.84)
+  widest (fixed rule)        3 hits | actives    0 vs chance   0.06 (ratio 0.0, CI [0.00,3.69]) | top-ranked 1 vs chance 0.06 (ratio 16.39)
+
+Read it this way: the headline is the GAP between the GNINA-selected and the
+randomly chosen triangle on ACTIVES. Equal means the search found nothing the
+labels care about; a gap on top-ranked but not on actives means GNINA has a
+self-consistent geometric preference that activity does not share.
+Every count sits beside the chance expectation for its own hit-set size.
+=====================================================================
+
+per-triangle -> out/crystaltri_ESR1_ant_triangles.csv
+per-source   -> out/crystaltri_ESR1_ant_picks.csv
+summary      -> out/crystaltri_ESR1_ant_summary.csv
+manifest     -> out/crystaltri_ESR1_ant_manifest.json
+
+################ pass: _prot ################
+out/scores_ESR1_ant.csv: 3916 ligands, 80 actives; top-ranked set 80 by cnnaffinity
+
+reading source molecule file(s) ...
+  AIH_native: protonated 1 nitrogen(s)
+  AIH_native_protonated: 34 atoms, 8 candidate features Aromatic, HydrogenAcceptor, HydrogenDonor, PositiveIon
+  group crystal              1 sources
+
+reading library and caching features ...
+  library: 20000 conformers, 1387 molecules, 0.1 min
+  library: 40000 conformers, 3060 molecules, 0.2 min
+  51240 conformers of 3914 molecules; 80 actives, 80 top-ranked (base rates 2.04%, 2.04%)
+  GNINA percentiles for 3914 of 3914 molecules
+
+56 triangles from 1 source molecule(s), on 16 process(es) (cap 200 per molecule) ...
+  crystal AIH_native_protonated: 56 screened of 56 admissible, from 8 features
+  [2/56] 0.0 min
+  [4/56] 0.0 min
+  [6/56] 0.0 min
+  [8/56] 0.0 min
+  [10/56] 0.0 min
+  [12/56] 0.0 min
+  [14/56] 0.0 min
+  [16/56] 0.0 min
+  [18/56] 0.0 min
+  [20/56] 0.0 min
+  [22/56] 0.1 min
+  [24/56] 0.1 min
+  [26/56] 0.1 min
+  [28/56] 0.1 min
+  [30/56] 0.1 min
+  [32/56] 0.1 min
+  [34/56] 0.1 min
+  [36/56] 0.1 min
+  [38/56] 0.1 min
+  [40/56] 0.1 min
+  [42/56] 0.2 min
+  [44/56] 0.2 min
+  [46/56] 0.2 min
+  [48/56] 0.2 min
+  [50/56] 0.2 min
+  [52/56] 0.2 min
+  [54/56] 0.2 min
+  [56/56] 0.3 min
+  56 screens in 0.3 min (0.30 s each)
+
+every triangle of AIH_native_protonated (library 3914 molecules, 80 actives, base rate 2.04%)
+  rank  perim types                                                 hits  act  chance
+     1   32.6 HydrogenDonor|HydrogenDonor|PositiveIon                  0    0     0.0
+     2  29.24 Aromatic|HydrogenDonor|PositiveIon                       1    0    0.02
+     3  29.05 HydrogenDonor|Aromatic|PositiveIon                       1    0    0.02
+     4  28.19 HydrogenDonor|HydrogenDonor|HydrogenAcceptor             8    0   0.164
+     5  27.13 HydrogenAcceptor|HydrogenDonor|PositiveIon               0    0     0.0
+     6  25.61 Aromatic|Aromatic|PositiveIon                           20    0   0.409
+     7  25.25 HydrogenDonor|HydrogenDonor|Aromatic                    14    0   0.286
+     8  24.75 HydrogenAcceptor|HydrogenDonor|PositiveIon              10    1   0.204
+     9  24.74 HydrogenAcceptor|HydrogenDonor|HydrogenDonor            36    0   0.736
+    10  24.46 HydrogenDonor|Aromatic|HydrogenAcceptor                 55    1   1.124
+    11  24.29 Aromatic|HydrogenDonor|HydrogenAcceptor                 58    1   1.185
+    12  23.72 Aromatic|HydrogenDonor|HydrogenDonor                    72    1   1.472
+    13  23.55 HydrogenAcceptor|Aromatic|PositiveIon                   38    0   0.777
+    14  23.34 HydrogenDonor|Aromatic|HydrogenDonor                    72    1   1.472
+    15  23.19 HydrogenDonor|Aromatic|PositiveIon                      10    0   0.204
+    16  23.08 Aromatic|HydrogenDonor|PositiveIon                      22    0    0.45
+    17  22.73 HydrogenDonor|Aromatic|PositiveIon                      10    0   0.204
+    18  22.38 Aromatic|HydrogenDonor|PositiveIon                      21    0   0.429
+    19   22.2 HydrogenDonor|HydrogenAcceptor|PositiveIon              31    0   0.634
+    20  21.74 HydrogenAcceptor|HydrogenDonor|HydrogenAcceptor         90    1    1.84
+    21  21.46 HydrogenDonor|HydrogenAcceptor|PositiveIon              33    0   0.675
+    22  20.88 HydrogenAcceptor|Aromatic|PositiveIon                   68    3    1.39
+    23   20.8 Aromatic|HydrogenDonor|Aromatic                         95    5   1.942
+    24  20.77 HydrogenDonor|Aromatic|Aromatic                        107    6   2.187
+    25  20.65 HydrogenAcceptor|HydrogenDonor|HydrogenAcceptor        205    4    4.19
+    26  20.48 Aromatic|Aromatic|HydrogenAcceptor                     171    9   3.495
+    27  19.92 Aromatic|Aromatic|PositiveIon                           45    2    0.92
+    28  19.87 Aromatic|Aromatic|PositiveIon                           83    2   1.696
+    29  19.74 HydrogenAcceptor|Aromatic|HydrogenDonor                154    4   3.148
+    30   19.5 HydrogenAcceptor|HydrogenDonor|Aromatic                219    7   4.476
+    31  19.43 Aromatic|HydrogenAcceptor|PositiveIon                   96    2   1.962
+    32   19.4 Aromatic|HydrogenAcceptor|PositiveIon                   41    1   0.838
+    33  18.77 Aromatic|Aromatic|HydrogenDonor                        113    3    2.31
+    34  18.76 HydrogenDonor|Aromatic|HydrogenAcceptor                318    8     6.5
+    35  18.71 Aromatic|HydrogenDonor|HydrogenAcceptor                283    7   5.784
+    36  18.42 Aromatic|HydrogenDonor|Aromatic                        152    2   3.107
+    37  18.23 HydrogenAcceptor|HydrogenAcceptor|PositiveIon          146    3   2.984
+    38  18.18 HydrogenAcceptor|Aromatic|PositiveIon                  219    3   4.476
+    39  17.98 HydrogenAcceptor|Aromatic|HydrogenAcceptor             472   16   9.647
+    40  17.76 HydrogenAcceptor|HydrogenDonor|Aromatic                382    7   7.808
+    41   17.2 Aromatic|HydrogenDonor|HydrogenAcceptor                298    6   6.091
+    42  17.02 HydrogenDonor|Aromatic|HydrogenAcceptor                410    8    8.38
+    43  16.39 HydrogenAcceptor|HydrogenDonor|Aromatic                450    7   9.198
+    44  16.23 Aromatic|Aromatic|Aromatic                              94   12   1.921
+    45  16.23 HydrogenAcceptor|Aromatic|HydrogenAcceptor             523   20   10.69
+    46  15.36 HydrogenAcceptor|Aromatic|HydrogenDonor                344    7   7.031
+    47  14.94 Aromatic|HydrogenDonor|Aromatic                        220    5   4.497
+    48  14.89 Aromatic|Aromatic|HydrogenAcceptor                     424   17   8.666
+    49  14.41 HydrogenAcceptor|Aromatic|Aromatic                     405   29   8.278
+    50  14.02 Aromatic|Aromatic|HydrogenAcceptor                     441   15   9.014
+    51  13.79 Aromatic|HydrogenDonor|Aromatic                        259    6   5.294
+    52  13.24 HydrogenAcceptor|Aromatic|Aromatic                     610   32  12.468
+    53  12.77 HydrogenAcceptor|Aromatic|HydrogenAcceptor             788   19  16.106
+    54  11.44 Aromatic|HydrogenAcceptor|PositiveIon                  324    5   6.622
+    55  11.42 HydrogenAcceptor|Aromatic|Aromatic                     512   32  10.465
+    56  11.04 HydrogenAcceptor|Aromatic|HydrogenDonor                407    7   8.319
+  MAX actives retrieved by any single triangle: 32 (triangle 0+3+5, 610 hits, chance 12.468)
+  over all 56 triangles: 10480 hits, 327 actives, chance 214.20
+  closest enumerated triangle to data/pharm/ESR1_ant/query.json is 1+2+7 (sum of nearest-point distances 0.00 A): 21 hits, 0 actives, types Aromatic|HydrogenDonor|PositiveIon
+
+=== RESULT ==========================================================
+
+crystal  (1 sources, median 56 triangles each, 0 hit the cap)
+  GNINA-selected            20 hits | actives    0 vs chance   0.41 (ratio 0.0, CI [0.00,3.69]) | top-ranked 8 vs chance 0.41 (ratio 19.56)
+  randomly chosen          472 hits | actives   16 vs chance   9.65 (ratio 1.66, CI [9.15,25.98]) | top-ranked 37 vs chance 9.65 (ratio 3.84)
+  widest (fixed rule)        0 hits | actives    0 vs chance    0.0 (ratio , CI [0.00,3.69]) | top-ranked 0 vs chance 0.0 (ratio )
+
+Read it this way: the headline is the GAP between the GNINA-selected and the
+randomly chosen triangle on ACTIVES. Equal means the search found nothing the
+labels care about; a gap on top-ranked but not on actives means GNINA has a
+self-consistent geometric preference that activity does not share.
+Every count sits beside the chance expectation for its own hit-set size.
+=====================================================================
+
+per-triangle -> out/crystaltri_ESR1_ant_prot_triangles.csv
+per-source   -> out/crystaltri_ESR1_ant_prot_picks.csv
+summary      -> out/crystaltri_ESR1_ant_prot_summary.csv
+manifest     -> out/crystaltri_ESR1_ant_prot_manifest.json
+
+=== done 2026-12-09T19:08:16-06:00 ===
+Tables: out/crystaltri_ESR1_ant_triangles.csv and
+        out/crystaltri_ESR1_ant_prot_triangles.csv
