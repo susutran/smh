@@ -1,0 +1,17 @@
+source,n_features,n_triangles,n_admissible,width_rank,perimeter,pilot_hits,pilot_mean_pct,types
+144203929,4,4,4,1,18.49,15,81.38,HydrogenDonor|Aromatic|HydrogenDonor
+144204087,4,4,4,1,23.05,9,91.3,Aromatic|HydrogenAcceptor|PositiveIon
+144204227,8,50,50,21,21.66,5,89.41,Aromatic|Aromatic|Aromatic
+144204734,11,60,156,42,23.78,3,94.54,Aromatic|Aromatic|Aromatic
+144205296,9,60,71,8,24.35,4,97.12,Aromatic|Aromatic|Aromatic
+144205586,4,4,4,4,24.91,5,90.49,PositiveIon|HydrogenAcceptor|HydrogenAcceptor
+144205754,5,10,10,1,19.3,10,82.79,Aromatic|Aromatic|PositiveIon
+144205994,6,13,13,11,14.82,13,92.54,Aromatic|Aromatic|Aromatic
+144206166,6,13,13,3,15.11,12,89.54,Aromatic|Aromatic|Aromatic
+144206284,6,20,20,2,28.43,3,91.47,Aromatic|HydrogenAcceptor|HydrogenDonor
+144206352,11,60,113,11,22.5,6,94.37,HydrogenDonor|Aromatic|Aromatic
+144206488,7,26,26,5,18.01,26,74.56,Aromatic|HydrogenDonor|HydrogenAcceptor
+144206498,7,30,30,2,18.98,20,88.2,Aromatic|HydrogenAcceptor|Aromatic
+144206752,5,10,10,1,22.09,8,89.96,Aromatic|HydrogenAcceptor|PositiveIon
+144207150,6,10,10,4,15.1,15,89.16,Aromatic|Aromatic|Aromatic
+144210567,12,60,210,11,23.3,7,89.29,HydrogenAcceptor|Aromatic|PositiveIon

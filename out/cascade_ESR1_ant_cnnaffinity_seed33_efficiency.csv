@@ -1,0 +1,15 @@
+held_out_molecules,3523
+retained,954
+removed_frac,0.7292
+held_out_actives,71
+actives_retained,35
+actives_retained_frac,0.493
+gnina_top1pct,35
+gnina_top1pct_actives,5
+gnina_top1pct_actives_retained,5
+dock_seconds_per_ligand,5.73
+gpu_s_dock_everything,22427.2
+gpu_s_cascade,7706.9
+gpu_s_saved,14720.4
+saved_frac,0.6564
+pharm_screen_s_measured,10.5
