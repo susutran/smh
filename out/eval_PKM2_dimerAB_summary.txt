@@ -1,0 +1,22 @@
+scores:  /u/susunt2/smh/out/scores_PKM2_dimerAB.csv
+ligands: 10546 (546 actives, 10000 inactives)
+failed-score policy: worst
+bootstrap: 2000 (seed 61453), 95% percentile intervals
+
+method                                     auc                       ef1                       ef5                    bedroc
+----------------------------------------------------------------------------------------------------------------------------
+vina                       0.636 [0.613,0.657]       2.551 [1.276,3.827]       2.012 [1.536,2.524]       0.119 [0.077,0.163]
+cnnscore                   0.554 [0.531,0.578]       0.911 [0.182,1.822]       0.915 [0.622,1.317]       0.051 [0.021,0.085]
+cnnaffinity                0.590 [0.569,0.611]       1.458 [0.547,2.551]       1.024 [0.695,1.390]       0.065 [0.033,0.101]
+cnn_vs                     0.585 [0.563,0.608]       2.915 [1.640,4.191]       1.756 [1.317,2.195]       0.115 [0.075,0.156]
+
+EF ceilings at this active ratio: EF0.5%_max=19.3, EF1%_max=19.3, EF5%_max=19.3
+
+paired differences vs vina (CI excluding 0 = a real difference on these ligands):
+  BEDROC alpha=100 is the pre-registered headline, so it is printed first.
+  cnnscore           dBEDROC -0.068 [-0.122,-0.014]   dAUC -0.082 [-0.114,-0.050]
+                     dEF1%   -1.64 [-3.10,-0.18]   dEF5%   -1.10 [-1.68,-0.48]
+  cnnaffinity        dBEDROC -0.054 [-0.105,-0.004]   dAUC -0.046 [-0.069,-0.021]
+                     dEF1%   -1.09 [-2.55,+0.36]   dEF5%   -0.99 [-1.54,-0.47]
+  cnn_vs             dBEDROC -0.005 [-0.061,+0.050]   dAUC -0.051 [-0.081,-0.021]
+                     dEF1%   +0.36 [-1.28,+2.00]   dEF5%   -0.26 [-0.91,+0.37]
