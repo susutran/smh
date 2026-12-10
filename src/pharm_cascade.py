@@ -82,7 +82,8 @@ import pharm_triangle_search as ts                           # noqa: E402
 from pharm_pose_query import (QUERY_TYPES, MIN_SEP_DEFAULT,   # noqa: E402
                               compile_patterns, to_pharmit_json)
 
-DOCK_SECONDS_DEFAULT = 5.73   # measured, ESR1_ant, ic-express H100 MIG slice
+DOCK_SECONDS_DEFAULT = 5.73
+SEEDS = []        # the pilot-split seeds of this invocation   # measured, ESR1_ant, ic-express H100 MIG slice
 
 
 def parse_args():
@@ -107,7 +108,17 @@ def parse_args():
                    default=DOCK_SECONDS_DEFAULT,
                    help="MEASURED GPU-seconds per ligand for docking")
     p.add_argument("--min-sep", type=float, default=MIN_SEP_DEFAULT)
-    p.add_argument("--seed", type=int, default=20261206)
+    p.add_argument("--seed", type=int, default=20261206,
+                   help="Pilot-SPLIT seed. Not the metric seed (61453) and "
+                        "not the subsampling seed, both pre-registered and "
+                        "untouched here.")
+    p.add_argument("--seeds", default="",
+                   help="Comma-separated pilot-split seeds to repeat the "
+                        "whole cascade over, e.g. '1,2,3'. The library is "
+                        "parsed once and reused. With more than one seed the "
+                        "outputs go to <prefix>_seed<N>_* and a distribution "
+                        "across seeds is printed and written to "
+                        "<prefix>_seedsweep.csv.")
     p.add_argument("--jobs", type=int, default=int(os.environ.get(
         "SLURM_CPUS_PER_TASK", "1")))
     p.add_argument("--id-prop", default="_Name")
@@ -167,8 +178,8 @@ def pick_triangle(rows, min_hits):
     return max(rows, key=lambda r: (r["n_hits"], -r["width_rank"]))
 
 
-def main():
-    args = parse_args()
+def prepare(args):
+    """Everything that does not depend on the pilot seed."""
     poses = pc.expand(args.poses)
     library = pc.expand(args.library)
     ts.OPTS.update(min_sep=args.min_sep, max_triangles=args.max_triangles)
@@ -185,9 +196,15 @@ def main():
                                        id_prop=args.id_prop)
     lib_ids = [sid for sid, _c, _s in full_lib]
     print(f"  {n_conf} conformers of {len(full_lib)} molecules")
+    return {"rows": rows, "hi": hi, "patterns": patterns,
+            "full_lib": full_lib, "lib_ids": lib_ids, "n_conf": n_conf,
+            "poses": poses, "library": library}
 
+
+def run_seed(args, seed, rows, hi, patterns, full_lib, lib_ids, n_conf,
+             poses, library):
     # --------------------------------------------------- pilot / held-out
-    rng = random.Random(args.seed)
+    rng = random.Random(seed)
     n_pilot = max(1, int(round(args.pilot_frac * len(lib_ids))))
     pilot_ids = set(rng.sample(sorted(lib_ids), n_pilot))
     eval_ids = [s for s in lib_ids if s not in pilot_ids]
@@ -322,7 +339,8 @@ def main():
     }
 
     # ------------------------------------------------------------- outputs
-    prefix = args.out_prefix
+    prefix = (args.out_prefix if len(SEEDS) < 2 else
+              Path(str(args.out_prefix) + f"_seed{seed}"))
     prefix.parent.mkdir(parents=True, exist_ok=True)
     hits_path = Path(str(prefix) + "_hits.csv")
     with open(hits_path, "w", newline="") as fh:
@@ -394,7 +412,7 @@ def main():
                      "labels anywhere in construction",
         "combination_rule": "ensemble-OR prefilter, then dock survivors; "
                             "enrich.prefilter_rank for the metrics",
-        "seed": args.seed, "min_sep": args.min_sep,
+        "seed": seed, "min_sep": args.min_sep,
         "max_triangles": args.max_triangles, "min_hits": args.min_hits,
         "bedroc_alpha": enrich.BEDROC_ALPHA,
         "metrics_gnina_alone": {k: round(float(v), 5) for k, v in mg.items()},
@@ -413,6 +431,115 @@ def main():
     print(f"\nhits        -> {hits_path}\nenrichment  -> {cpath}\n"
           f"efficiency  -> {epath}\nqueries     -> {qpath}, {qdir}/\n"
           f"manifest    -> {mpath}")
+    return {"seed": seed, "comparison": comp, "efficiency": eff,
+            "prefix": str(prefix), "queries_selected": len(chosen),
+            "held_out": len(eval_ids), "held_out_actives": len(act_eval)}
+
+
+def seed_summary(args, runs):
+    """Distribution of the cascade's effect across pilot-split seeds."""
+    keys = [c["metric"] for c in runs[0]["comparison"]]
+    print("\n\n=== ACROSS " + f"{len(runs)} PILOT SEEDS " + "=" * 45)
+    print(f"seeds: {', '.join(str(r['seed']) for r in runs)}")
+    rows_out = []
+    for k in keys:
+        vals = []
+        for r in runs:
+            c = next(x for x in r["comparison"] if x["metric"] == k)
+            vals.append((r["seed"], c["delta"], c["ci_low"], c["ci_high"],
+                         c["excludes_zero"]))
+        d = [v[1] for v in vals]
+        neg = sum(1 for v in vals if v[3] < 0)
+        pos = sum(1 for v in vals if v[2] > 0)
+        exc = sum(v[4] for v in vals)
+        rows_out.append({"metric": k, "n_seeds": len(vals),
+                         "delta_min": round(min(d), 4),
+                         "delta_median": round(float(np.median(d)), 4),
+                         "delta_max": round(max(d), 4),
+                         "ci_excludes_zero": exc,
+                         "seeds_cascade_worse": neg,
+                         "seeds_cascade_better": pos})
+        print(f"\n  {k}: delta min {min(d):+.4f}, median "
+              f"{float(np.median(d)):+.4f}, max {max(d):+.4f}")
+        print(f"    paired interval excludes zero in {exc} of {len(vals)} "
+              f"seeds; cascade WORSE in {neg}, BETTER in {pos}, "
+              f"indeterminate in {len(vals)-neg-pos}")
+        for sd, dl, lo, up, ez in vals:
+            print(f"    seed {sd:<10} {dl:+.4f}  [{lo:+.4f},{up:+.4f}]"
+                  + ("  *" if ez else ""))
+    ret = [r["efficiency"]["actives_retained"] for r in runs]
+    tot = [r["efficiency"]["held_out_actives"] for r in runs]
+    rem = [100 * r["efficiency"]["removed_frac"] for r in runs]
+    sav = [100 * r["efficiency"]["saved_frac"] for r in runs]
+    print(f"\n  actives retained by the filter: {min(ret)}-{max(ret)} of "
+          f"{min(tot)}-{max(tot)} (median {int(np.median(ret))})")
+    print(f"  library removed: {min(rem):.1f}%-{max(rem):.1f}% "
+          f"(median {float(np.median(rem)):.1f}%)")
+    print(f"  docking saved:   {min(sav):.1f}%-{max(sav):.1f}% "
+          f"(median {float(np.median(sav)):.1f}%)")
+    def bed(r):
+        return next(c for c in r["comparison"] if c["metric"] == "bedroc")
+    better = [r for r in runs if bed(r)["delta"] > 0]
+    solid = [r for r in better if bed(r)["ci_low"] > 0]
+    if better:
+        print("\n  SEEDS WHERE THE CASCADE BEAT GNINA ALONE ON BEDROC "
+              "(point estimate): "
+              + ", ".join(f"{r['seed']} ({bed(r)['delta']:+.4f})"
+                          for r in better))
+        print("    of those, interval excludes zero: "
+              + (", ".join(str(r["seed"]) for r in solid) if solid
+                 else "none -- so this is a point estimate, not a claim"))
+    else:
+        print("\n  no seed produced a cascade that beat GNINA alone on "
+              "BEDROC, on the point estimate.")
+    print("=" * 69)
+
+    out = Path(str(args.out_prefix) + "_seedsweep.csv")
+    with open(out, "w", newline="") as fh:
+        w = csv.DictWriter(fh, fieldnames=list(rows_out[0].keys()))
+        w.writeheader()
+        w.writerows(rows_out)
+    per = Path(str(args.out_prefix) + "_seedsweep_runs.csv")
+    with open(per, "w", newline="") as fh:
+        cols = ["seed", "metric", "gnina_alone", "cascade", "delta",
+                "ci_low", "ci_high", "excludes_zero", "retained",
+                "actives_retained", "held_out_actives", "removed_frac",
+                "saved_frac"]
+        w = csv.DictWriter(fh, fieldnames=cols)
+        w.writeheader()
+        for r in runs:
+            for c in r["comparison"]:
+                w.writerow({"seed": r["seed"], **{k: c[k] for k in
+                            ("metric", "gnina_alone", "cascade", "delta",
+                             "ci_low", "ci_high", "excludes_zero")},
+                            "retained": r["efficiency"]["retained"],
+                            "actives_retained":
+                                r["efficiency"]["actives_retained"],
+                            "held_out_actives":
+                                r["efficiency"]["held_out_actives"],
+                            "removed_frac":
+                                r["efficiency"]["removed_frac"],
+                            "saved_frac": r["efficiency"]["saved_frac"]})
+    print(f"\nseed sweep  -> {out}\nper-seed    -> {per}")
+
+
+
+def main():
+    args = parse_args()
+    global SEEDS
+    SEEDS = ([int(x) for x in str(args.seeds).replace(",", " ").split()]
+             if args.seeds else [args.seed])
+    seeds = SEEDS
+    ctx = prepare(args)
+    runs = []
+    for seed in seeds:
+        if len(seeds) > 1:
+            print("\n" + "#" * 69)
+            print(f"### SEED {seed}  ({seeds.index(seed)+1} of {len(seeds)})")
+            print("#" * 69, flush=True)
+        runs.append(run_seed(args, seed, **ctx))
+    if len(runs) > 1:
+        seed_summary(args, runs)
 
 
 if __name__ == "__main__":
