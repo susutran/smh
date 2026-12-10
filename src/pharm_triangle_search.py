@@ -88,13 +88,19 @@ def parse_args():
                     "they retrieve, and ask whether the winner retrieves "
                     "actives.")
     p.add_argument("--scores", type=Path, required=True)
-    p.add_argument("--poses", nargs="+", required=True)
+    p.add_argument("--poses", nargs="+", default=[],
+                   help="Docked pose SDF(s). Not needed with --source-mol "
+                        "alone.")
     p.add_argument("--library", nargs="+", required=True)
     p.add_argument("--target", required=True)
     p.add_argument("-o", "--out-prefix", type=Path, required=True)
     p.add_argument("--score", default="cnnaffinity",
                    choices=sorted(pc.HIGHER_IS_BETTER))
-    p.add_argument("--groups", default="active,gnina_top,random")
+    p.add_argument("--groups", default="active,gnina_top,random",
+                   help="Comma-separated: active, gnina_top, "
+                        "gnina_top_inactive, random, crystal. Pass "
+                        "'crystal' with --source-mol to screen ONLY the "
+                        "given molecule file(s).")
     p.add_argument("--n-sources", type=int, default=20)
     p.add_argument("--top-size", type=int, default=0)
     p.add_argument("--min-sep", type=float, default=MIN_SEP_DEFAULT)
@@ -105,6 +111,25 @@ def parse_args():
         "SLURM_CPUS_PER_TASK", "1")))
     p.add_argument("--id-prop", default="_Name")
     p.add_argument("--limit-library", type=int, default=0)
+    p.add_argument("--source-mol", nargs="+", default=[],
+                   help="Use these molecule files (SDF/MOL2/PDB) as source "
+                        "molecules instead of docked library ligands -- e.g. "
+                        "data/ESR1/AIH_native.sdf, the 1XP1 crystal ligand. "
+                        "They need not be in the library; leave-one-out then "
+                        "has nothing to remove.")
+    p.add_argument("--protonate-amines", action="store_true",
+                   help="Before typing features, put +1 on every neutral "
+                        "basic sp3 nitrogen (not amide, not aromatic, not "
+                        "next to C=O). A neutral crystal SDF does not match "
+                        "pharmit's PositiveIon SMARTS, so without this a "
+                        "hand-drawn query's PositiveIon point has no "
+                        "counterpart. Reported in the manifest.")
+    p.add_argument("--reference-query", type=Path,
+                   help="A pharmit query JSON (e.g. the hand-built "
+                        "data/pharm/<T>/query.json). The enumerated triangle "
+                        "closest to it is marked in the output, so the "
+                        "hand-drawn choice can be located in the "
+                        "distribution.")
     p.add_argument("--save-queries", action="store_true",
                    help="Write the selected triangle of each source as a "
                         "pharmit query JSON")
@@ -134,6 +159,67 @@ def admissible_triangles(sites, min_sep, cap):
     return [(c, perim) for _k, c, perim in tris], total
 
 
+def protonate_amines(mol):
+    """+1 on neutral basic sp3 N. Returns (mol, n_changed)."""
+    from rdkit import Chem as _C
+    patt = _C.MolFromSmarts("[NX3;H0,H1,H2;!$(N[#6]=[O,N,S]);!$(N=*);"
+                            "!$(N#*);!$([n])+0]")
+    rw = _C.RWMol(mol)
+    n = 0
+    for (idx,) in rw.GetMol().GetSubstructMatches(patt):
+        a = rw.GetAtomWithIdx(idx)
+        if a.GetIsAromatic():
+            continue
+        a.SetFormalCharge(1)
+        a.SetNumExplicitHs(a.GetTotalNumHs() + 1)
+        a.SetNoImplicit(True)
+        n += 1
+    out = rw.GetMol()
+    try:
+        _C.SanitizeMol(out)
+    except Exception:                                      # noqa: BLE001
+        return mol, 0
+    return out, n
+
+
+def read_source_files(paths, patterns, protonate=False):
+    """-> {label: candidate sites} for molecule files given on the CLI."""
+    from rdkit import Chem as _C
+    out = {}
+    for path in paths:
+        sp = str(path)
+        if sp.endswith(".mol2"):
+            mol = _C.MolFromMol2File(sp, removeHs=False)
+        elif sp.endswith(".pdb"):
+            mol = _C.MolFromPDBFile(sp, removeHs=False)
+        else:
+            mol = next(iter(_C.SDMolSupplier(sp, removeHs=False)), None)
+        if mol is None:
+            sys.exit(f"Error: could not read {sp}")
+        label = Path(sp).stem
+        if protonate:
+            mol, n = protonate_amines(mol)
+            print(f"  {label}: protonated {n} nitrogen(s)")
+            label = label + "_protonated"
+        out[label] = candidate_sites(mol, patterns)
+        print(f"  {label}: {mol.GetNumAtoms()} atoms, "
+              f"{len(out[label])} candidate features "
+              + ", ".join(sorted({t for t, _p, _r, _i in out[label]})))
+    return out
+
+
+def nearest_triangle(rows, combos, sites, ref_points):
+    """Which enumerated triangle sits closest to a reference query."""
+    best = None
+    for key, combo in combos.items():
+        pts = [sites[i][1] for i in combo]
+        d = sum(min(float(np.linalg.norm(p - rp)) for p in pts)
+                for _t, rp, _r in ref_points)
+        if best is None or d < best[1]:
+            best = (key, d)
+    return best
+
+
 def read_pose_sites(paths, wanted, patterns, id_prop):
     """-> {sid: candidate feature sites of its top docked pose}."""
     out, seen = {}, set()
@@ -158,37 +244,48 @@ PCT = {}          # sid -> GNINA percentile in the library (100 = best)
 OPTS = {}
 
 
-def one_source(task):
-    """Screen every admissible triangle of one source molecule."""
-    group, sid = task
+def one_triangle(task):
+    """Screen ONE triangle. Parallelising here, not over sources, keeps all
+    cores busy even when there is a single source molecule."""
+    group, sid, combo, rank, perim = task
     sites = SITES[sid]
-    tris, n_total = admissible_triangles(sites, OPTS["min_sep"],
-                                         OPTS["max_triangles"])
-    n_lib = len(pc.LIB) - 1
+    points = [(sites[i][0], sites[i][1], sites[i][2]) for i in combo]
+    hits = pc.screen(points)
+    hits.pop(sid, None)                           # LEAVE-ONE-OUT
+    n_lib = len(pc.LIB) - (1 if sid in {m[0] for m in pc.LIB[:0]} else 0)
+    n_lib = len(pc.LIB) - 1 if any(m[0] == sid for m in pc.LIB) else len(pc.LIB)
     n_act = len(pc.ACTIVES - {sid})
     n_top = len(pc.TOPSET - {sid})
-    rows = []
-    for rank, (combo, perim) in enumerate(tris, start=1):
-        points = [(sites[i][0], sites[i][1], sites[i][2]) for i in combo]
-        hits = pc.screen(points)
-        hits.pop(sid, None)                       # LEAVE-ONE-OUT
-        pcts = [PCT[h] for h in hits if h in PCT]
-        rows.append({
-            "group": group, "source": sid,
-            "triangle": "+".join(str(i) for i in combo),
-            "width_rank": rank, "perimeter": round(perim, 2),
-            "types": "|".join(p[0] for p in points),
-            "n_hits": len(hits),
-            "mean_pct": round(float(np.mean(pcts)), 2) if pcts else "",
-            "hit_actives": sum(1 for h in hits if h in pc.ACTIVES),
-            "exp_actives": round(len(hits) * n_act / n_lib, 3),
-            "hit_top": sum(1 for h in hits if h in pc.TOPSET),
-            "exp_top": round(len(hits) * n_top / n_lib, 3),
-        })
-    return {"group": group, "source": sid, "n_triangles": len(tris),
-            "n_admissible": n_total, "n_features": len(sites),
-            "rows": rows,
-            "combos": {"+".join(str(i) for i in c): c for c, _p in tris}}
+    pcts = [PCT[h] for h in hits if h in PCT]
+    return {
+        "group": group, "source": sid,
+        "triangle": "+".join(str(i) for i in combo),
+        "width_rank": rank, "perimeter": round(perim, 2),
+        "types": "|".join(p[0] for p in points),
+        "n_hits": len(hits),
+        "mean_pct": round(float(np.mean(pcts)), 2) if pcts else "",
+        "hit_actives": sum(1 for h in hits if h in pc.ACTIVES),
+        "exp_actives": round(len(hits) * n_act / n_lib, 3),
+        "hit_top": sum(1 for h in hits if h in pc.TOPSET),
+        "exp_top": round(len(hits) * n_top / n_lib, 3),
+    }
+
+
+def enumerate_tasks(groups, sources):
+    """-> (flat task list, {(group,sid): (n_kept, n_admissible, combos)})."""
+    tasks, meta = [], {}
+    for g in groups:
+        for sid in sources[g]:
+            if sid not in SITES:
+                continue
+            tris, n_total = admissible_triangles(SITES[sid], OPTS["min_sep"],
+                                                 OPTS["max_triangles"])
+            combos = {}
+            for rank, (combo, perim) in enumerate(tris, start=1):
+                tasks.append((g, sid, combo, rank, perim))
+                combos["+".join(str(i) for i in combo)] = combo
+            meta[(g, sid)] = (len(tris), n_total, combos)
+    return tasks, meta
 
 
 # --------------------------------------------------------------- selection
@@ -211,8 +308,8 @@ def select(rows, min_hits, rng):
 def main():
     args = parse_args()
     groups = [g.strip() for g in args.groups.split(",") if g.strip()]
-    poses = pc.expand(args.poses)
     library = pc.expand(args.library)
+    poses = pc.expand(args.poses) if args.poses else []
     OPTS.update(min_sep=args.min_sep, max_triangles=args.max_triangles)
 
     rows = pc.read_scores(args.scores, args.score)
@@ -222,25 +319,40 @@ def main():
     print(f"{args.scores}: {len(rows)} ligands, {n_act_total} actives; "
           f"top-ranked set {len(top_size * [0]) and len(top_set)} by "
           f"{args.score}")
-    sources = pc.pick_sources(rows, groups, args.n_sources, top_set,
-                              args.seed)
-    for g, sids in sources.items():
-        print(f"  group {g:<20} {len(sids)} sources")
-
     patterns = compile_patterns(QUERY_TYPES)
-    wanted = set(s for sids in sources.values() for s in sids)
-    print(f"\nreading source poses ({len(wanted)} wanted) ...", flush=True)
     global SITES
-    SITES, sample = read_pose_sites(poses, wanted, patterns, args.id_prop)
-    print(f"  {len(SITES)} source poses read "
-          f"(features per molecule: "
-          f"{min((len(v) for v in SITES.values()), default=0)}-"
-          f"{max((len(v) for v in SITES.values()), default=0)})")
+    SITES = {}
+    if args.source_mol:
+        # External source molecules (the crystal ligand). They are not in
+        # the docked library, so no group selection applies to them.
+        print("\nreading source molecule file(s) ...", flush=True)
+        SITES.update(read_source_files(args.source_mol, patterns,
+                                       args.protonate_amines))
+        if "crystal" not in groups:
+            groups = ["crystal"] + groups
+        sources = {"crystal": sorted(SITES)}
+    else:
+        sources = {}
+    other = [g for g in groups if g != "crystal"]
+    if other:
+        sources.update(pc.pick_sources(rows, other, args.n_sources, top_set,
+                                       args.seed))
+        wanted = set(s for g in other for s in sources[g])
+        if wanted:
+            print(f"\nreading source poses ({len(wanted)} wanted) ...",
+                  flush=True)
+            pose_sites, sample = read_pose_sites(poses, wanted, patterns,
+                                                 args.id_prop)
+            SITES.update(pose_sites)
+            if not pose_sites:
+                sys.exit("Error: no source poses found.\n"
+                         f"  pose ids look like: {sample}\n"
+                         f"  score ids look like: {sorted(rows)[:5]}\n"
+                         "Pass --id-prop if they differ.")
+    for g in groups:
+        print(f"  group {g:<20} {len(sources[g])} sources")
     if not SITES:
-        sys.exit("Error: no source poses found.\n"
-                 f"  pose ids look like: {sample}\n"
-                 f"  score ids look like: {sorted(rows)[:5]}\n"
-                 "Pass --id-prop if they differ.")
+        sys.exit("Error: no source molecules.")
 
     print("\nreading library and caching features ...", flush=True)
     pc.LIB, n_conf = pc.read_library(library, patterns, args.limit_library,
@@ -263,35 +375,82 @@ def main():
            for i, (s, _v) in enumerate(scored)}
     print(f"  GNINA percentiles for {len(PCT)} of {len(pc.LIB)} molecules")
 
-    tasks = [(g, sid) for g in groups for sid in sources[g] if sid in SITES]
-    est = sum(1 for _ in tasks)
-    print(f"\nenumerating and screening for {est} source molecules on "
-          f"{args.jobs} process(es); up to {args.max_triangles} triangles "
-          "each ...", flush=True)
+    tasks, meta = enumerate_tasks(groups, sources)
+    print(f"\n{len(tasks)} triangles from {len(meta)} source molecule(s), "
+          f"on {args.jobs} process(es) (cap {args.max_triangles} per "
+          "molecule) ...", flush=True)
+    for (g, sid), (kept, total, _c) in sorted(meta.items()):
+        print(f"  {g} {sid}: {kept} screened of {total} admissible, from "
+              f"{len(SITES[sid])} features")
+    if not tasks:
+        sys.exit("Error: no admissible triangles. Every source molecule has "
+                 f"fewer than 3 features at least {args.min_sep} A apart.")
 
-    results = []
     t0 = time.time()
+    flat = []
     if args.jobs > 1:
         import multiprocessing as mp
         with mp.get_context("fork").Pool(args.jobs) as pool:
-            it = pool.imap_unordered(one_source, tasks)
-            for i, res in enumerate(it, 1):
-                results.append(res)
-                print(f"  [{i}/{len(tasks)}] {res['group']} {res['source']}: "
-                      f"{res['n_triangles']}/{res['n_admissible']} triangles "
-                      f"from {res['n_features']} features, "
-                      f"{(time.time()-t0)/60:.1f} min", flush=True)
+            it = pool.imap_unordered(one_triangle, tasks)
+            for i, row in enumerate(it, 1):
+                flat.append(row)
+                if i % max(1, len(tasks) // 20) == 0 or i == len(tasks):
+                    print(f"  [{i}/{len(tasks)}] "
+                          f"{(time.time()-t0)/60:.1f} min", flush=True)
     else:
         for i, task in enumerate(tasks, 1):
-            res = one_source(task)
-            results.append(res)
-            print(f"  [{i}/{len(tasks)}] {res['group']} {res['source']}: "
-                  f"{res['n_triangles']}/{res['n_admissible']} triangles",
-                  flush=True)
+            flat.append(one_triangle(task))
+            print(f"  [{i}/{len(tasks)}] {flat[-1]['source']} "
+                  f"{flat[-1]['triangle']}: {flat[-1]['n_hits']} hits, "
+                  f"{flat[-1]['hit_actives']} active", flush=True)
     el = time.time() - t0
-    n_screens = sum(len(r["rows"]) for r in results)
+    n_screens = len(flat)
     print(f"  {n_screens} screens in {el/60:.1f} min "
           f"({el/max(n_screens,1):.2f} s each)")
+
+    results = []
+    for (g, sid), (kept, total, combos) in sorted(meta.items()):
+        rws = sorted((r for r in flat
+                      if r["group"] == g and r["source"] == sid),
+                     key=lambda r: r["width_rank"])
+        results.append({"group": g, "source": sid, "n_triangles": kept,
+                        "n_admissible": total, "n_features": len(SITES[sid]),
+                        "rows": rws, "combos": combos})
+
+    # With one source molecule the full table IS the result, so print it.
+    for res in results:
+        if len(meta) > 4:
+            break
+        print(f"\nevery triangle of {res['source']} "
+              f"(library {len(pc.LIB)} molecules, {len(pc.ACTIVES)} actives, "
+              f"base rate {len(pc.ACTIVES)/len(pc.LIB):.2%})")
+        print(f"  {'rank':>4} {'perim':>6} {'types':<52} {'hits':>5} "
+              f"{'act':>4} {'chance':>7}")
+        for r in res["rows"]:
+            print(f"  {r['width_rank']:>4} {r['perimeter']:>6} "
+                  f"{r['types']:<52} {r['n_hits']:>5} {r['hit_actives']:>4} "
+                  f"{r['exp_actives']:>7}")
+        tot_h = sum(r["n_hits"] for r in res["rows"])
+        tot_a = sum(r["hit_actives"] for r in res["rows"])
+        tot_e = sum(r["exp_actives"] for r in res["rows"])
+        best = max(res["rows"], key=lambda r: r["hit_actives"])
+        print(f"  MAX actives retrieved by any single triangle: "
+              f"{best['hit_actives']} (triangle {best['triangle']}, "
+              f"{best['n_hits']} hits, chance {best['exp_actives']})")
+        print(f"  over all {len(res['rows'])} triangles: {tot_h} hits, "
+              f"{tot_a} actives, chance {tot_e:.2f}")
+        if args.reference_query and args.reference_query.is_file():
+            from pharm_pose_query import read_query
+            ref = read_query(args.reference_query)
+            key, d = nearest_triangle(res["rows"], res["combos"],
+                                      SITES[res["source"]], ref)
+            match = next((r for r in res["rows"] if r["triangle"] == key),
+                         None)
+            print(f"  closest enumerated triangle to "
+                  f"{args.reference_query} is {key} "
+                  f"(sum of nearest-point distances {d:.2f} A): "
+                  f"{match['n_hits']} hits, {match['hit_actives']} actives, "
+                  f"types {match['types']}")
 
     prefix = args.out_prefix
     prefix.parent.mkdir(parents=True, exist_ok=True)
