@@ -1,0 +1,48 @@
+{
+  "schema": "smh/pharm_triangle_search/1",
+  "target": "PKM2",
+  "score": "cnnaffinity",
+  "groups": [
+    "crystal"
+  ],
+  "n_sources_requested": 20,
+  "top_size": 546,
+  "seed": 20261206,
+  "min_sep": 2.0,
+  "max_triangles": 200,
+  "min_hits": 3,
+  "selection": "highest mean GNINA percentile of the hit set among triangles with at least --min-hits hits; fallback is most hits. Selection uses no activity labels.",
+  "leave_one_out": true,
+  "library_molecules": 10543,
+  "library_conformers": 181138,
+  "library_actives": 546,
+  "library_top": 546,
+  "n_screens": 139,
+  "poisson_ci": "exact",
+  "scores": "out/scores_PKM2_dimerAB.csv",
+  "poses": [],
+  "library": [
+    "out/pharm/PKM2_confs_0000.sdf",
+    "out/pharm/PKM2_confs_0001.sdf",
+    "out/pharm/PKM2_confs_0002.sdf",
+    "out/pharm/PKM2_confs_0003.sdf",
+    "out/pharm/PKM2_confs_0004.sdf",
+    "out/pharm/PKM2_confs_0005.sdf",
+    "out/pharm/PKM2_confs_0006.sdf",
+    "out/pharm/PKM2_confs_0007.sdf",
+    "out/pharm/PKM2_confs_0008.sdf",
+    "out/pharm/PKM2_confs_0009.sdf",
+    "out/pharm/PKM2_confs_0010.sdf",
+    "out/pharm/PKM2_confs_0011.sdf",
+    "out/pharm/PKM2_confs_0012.sdf",
+    "out/pharm/PKM2_confs_0013.sdf",
+    "out/pharm/PKM2_confs_0014.sdf",
+    "out/pharm/PKM2_confs_0015.sdf"
+  ],
+  "runtime_s": 519.6,
+  "source_ids": {
+    "crystal": [
+      "NZT_native"
+    ]
+  }
+}

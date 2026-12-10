@@ -1,0 +1,59 @@
+{
+  "base_rate": 0.051787916152897656,
+  "baseline": "cnnaffinity",
+  "caveat": "All triangles come from one template molecule and their hit sets overlap heavily, so k is corroboration, not independent evidence.",
+  "hits": "out/crystaltri_PKM2_hits.csv",
+  "library_actives": 546,
+  "library_inactives": 9997,
+  "library_molecules": 10543,
+  "mean_k_actives": 38.88095238095238,
+  "mean_k_difference": 10.57605238095238,
+  "mean_k_difference_ci": [
+    8.537396245421244,
+    12.604301794871793
+  ],
+  "mean_k_inactives": 28.3049,
+  "metrics": {
+    "AUC": [
+      0.6470072344322344,
+      0.6252833608058608,
+      0.6685532005494506
+    ],
+    "BEDROC(a=100.0)": [
+      0.06835320868807283,
+      0.037131946932856555,
+      0.10699206451032174
+    ],
+    "EF0.5%": [
+      1.4577372313221368,
+      19.315018315018314,
+      6.0
+    ],
+    "EF1%": [
+      1.4577372313221368,
+      19.315018315018314,
+      12.0
+    ],
+    "EF5%": [
+      1.3619564196487273,
+      19.315018315018314,
+      39.0
+    ],
+    "dAUC_vs_cnnaffinity": [
+      0.05695151768973916,
+      0.033827428448314725,
+      0.08016445455614707
+    ],
+    "dBEDROC(a=100.0)_vs_cnnaffinity": [
+      0.003298232227491163,
+      -0.041292900150538575,
+      0.049415180319861106
+    ]
+  },
+  "n_triangles": 139,
+  "seed": 61453,
+  "target": "PKM2",
+  "union_actives": 540,
+  "union_expected_actives": 529.7903822441431,
+  "union_molecules": 10230
+}
