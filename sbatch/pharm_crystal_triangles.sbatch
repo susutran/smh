@@ -32,8 +32,12 @@
 #   $2 LIGAND  source molecule (default data/ESR1/AIH_native.sdf)
 #   $3 MAXTRI  cap on triangles per molecule (default 200; AIH has ~56)
 #
+#   SMH_SKIP_PROT=1  run the neutral pass only (halves the wall time)
+#
 # Outputs, per pass:
 #   out/crystaltri_<TARGET>[_prot]_triangles.csv   every triangle
+#   out/crystaltri_<TARGET>[_prot]_hits.csv        every (triangle, ligand) hit
+#   out/crystaltri_<TARGET>[_prot]_union_*.csv     union + match-count curve
 #   out/crystaltri_<TARGET>[_prot]_summary.csv
 #   out/crystaltri_<TARGET>[_prot]_manifest.json
 # The log itself holds the full table and the headline lines, so pasting the
@@ -104,13 +108,41 @@ run_pass () {
         --groups crystal \
         --max-triangles "$MAXTRI" \
         --jobs "${SLURM_CPUS_PER_TASK:-1}" \
+        --save-hits \
         "${REF_ARGS[@]}" \
         --target "$TARGET" \
         -o "out/crystaltri_${TARGET}${suffix}" "$@"
 }
 
+# The union over triangles, and how many triangles each molecule matches.
+# Both need the hit IDS, which is why --save-hits is passed above; the
+# per-triangle counts cannot be unioned.
+union_pass () {
+    local suffix="$1"
+    local hits="out/crystaltri_${TARGET}${suffix}_hits.csv"
+    if [[ ! -f "$hits" ]]; then
+        echo "NOTE: $hits missing; skipping the union." >&2
+        return 0
+    fi
+    echo
+    echo "################ union: ${suffix:-neutral} ################"
+    "${RUN[@]}" src/pharm_triangle_union.py \
+        --hits "$hits" \
+        --scores "$SCORES" \
+        --triangles "out/crystaltri_${TARGET}${suffix}_triangles.csv" \
+        --target "$TARGET" \
+        -o "out/crystaltri_${TARGET}${suffix}_union"
+}
+
 run_pass ""
-run_pass "_prot" --protonate-amines
+union_pass ""
+if [[ "${SMH_SKIP_PROT:-0}" == "1" ]]; then
+    echo
+    echo "SMH_SKIP_PROT=1: protonated pass skipped."
+else
+    run_pass "_prot" --protonate-amines
+    union_pass "_prot"
+fi
 
 echo
 echo "=== done $(date -Is) ==="

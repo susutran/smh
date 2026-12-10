@@ -130,6 +130,12 @@ def parse_args():
                         "closest to it is marked in the output, so the "
                         "hand-drawn choice can be located in the "
                         "distribution.")
+    p.add_argument("--save-hits", action="store_true",
+                   help="Write <prefix>_hits.csv with one row per "
+                        "(triangle, ligand) hit: triangle,ligand_id,rmsd. "
+                        "Needed to compute the UNION over triangles and the "
+                        "per-molecule match count, neither of which is "
+                        "recoverable from the per-triangle counts.")
     p.add_argument("--save-queries", action="store_true",
                    help="Write the selected triangle of each source as a "
                         "pharmit query JSON")
@@ -257,7 +263,7 @@ def one_triangle(task):
     n_act = len(pc.ACTIVES - {sid})
     n_top = len(pc.TOPSET - {sid})
     pcts = [PCT[h] for h in hits if h in PCT]
-    return {
+    row = {
         "group": group, "source": sid,
         "triangle": "+".join(str(i) for i in combo),
         "width_rank": rank, "perimeter": round(perim, 2),
@@ -269,6 +275,11 @@ def one_triangle(task):
         "hit_top": sum(1 for h in hits if h in pc.TOPSET),
         "exp_top": round(len(hits) * n_top / n_lib, 3),
     }
+    if OPTS.get("save_hits"):
+        # Kept out of the per-triangle table; main() pops it and writes
+        # <prefix>_hits.csv instead.
+        row["_hit_ids"] = sorted((h, float(r)) for h, r in hits.items())
+    return row
 
 
 def enumerate_tasks(groups, sources):
@@ -310,7 +321,8 @@ def main():
     groups = [g.strip() for g in args.groups.split(",") if g.strip()]
     library = pc.expand(args.library)
     poses = pc.expand(args.poses) if args.poses else []
-    OPTS.update(min_sep=args.min_sep, max_triangles=args.max_triangles)
+    OPTS.update(min_sep=args.min_sep, max_triangles=args.max_triangles,
+                save_hits=bool(args.save_hits))
 
     rows = pc.read_scores(args.scores, args.score)
     n_act_total = sum(1 for _s, (l, _v) in rows.items() if l == 1)
@@ -458,6 +470,21 @@ def main():
     # ------------------------------------------------- per-triangle table
     tri_rows = [r for res in results for r in res["rows"]]
     tri_rows.sort(key=lambda r: (r["group"], r["source"], r["width_rank"]))
+
+    # --------------------------------------------------- per-hit ligand ids
+    # The per-triangle counts cannot be unioned, so the ids are written out
+    # once here rather than re-screened later.
+    if args.save_hits:
+        hpath = Path(str(prefix) + "_hits.csv")
+        with open(hpath, "w", newline="") as fh:
+            w = csv.writer(fh)
+            w.writerow(["group", "source", "triangle", "ligand_id", "rmsd"])
+            for r in tri_rows:
+                for sid, rms in r.pop("_hit_ids", []):
+                    w.writerow([r["group"], r["source"], r["triangle"],
+                                sid, f"{rms:.4f}"])
+        print(f"\nwrote {hpath}")
+
     tpath = Path(str(prefix) + "_triangles.csv")
     with open(tpath, "w", newline="") as fh:
         w = csv.DictWriter(fh, fieldnames=list(tri_rows[0].keys()))
