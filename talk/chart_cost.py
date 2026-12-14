@@ -93,43 +93,47 @@ def write_csv(rows, path):
 
 
 def draw(rows, path):
-    fig, ax = plt.subplots(figsize=(9.0, 4.6))
-    ys, vals, cols, hatch, labs = [], [], [], [], []
-    for i, r in enumerate(rows):
-        base = i * 2.9
-        ys += [base, base + 0.85]
-        vals += [r["dock_usd"], r["pharmacophore_usd"]]
-        cols += [ORANGE, BLUE]
-        hatch += ["", "////"]
-        labs += ["docking (GPU)", "pharmacophore (CPU)"]
+    """Shared legend names the two methods; the y axis names the targets."""
+    import matplotlib.patches as mpatches
 
-    for y, v, c, h in zip(ys, vals, cols, hatch):
-        ax.barh(y, v, height=0.72, color=c, hatch=h, edgecolor="white", linewidth=0)
-        ax.text(v * 1.2, y, f"${v:,.2f}", va="center", ha="left",
-                fontsize=15, color=INK)
+    fig, ax = plt.subplots(figsize=(9.0, 4.3))
+    centres = []
+    for i, r in enumerate(rows):
+        base = i * 2.4
+        centres.append(base + 0.43)
+        for y, v, c, h in ((base, r["dock_usd"], ORANGE, ""),
+                           (base + 0.86, r["pharmacophore_usd"], BLUE, "////")):
+            ax.barh(y, v, height=0.72, color=c, hatch=h,
+                    edgecolor="white", linewidth=0)
+            ax.text(v * 1.2, y, f"${v:,.2f}", va="center", ha="left",
+                    fontsize=15, color=INK)
 
     ax.set_xscale("log")
     ax.set_xlim(0.03, 1400)
     ax.set_xticks([0.1, 1, 10, 100])
     ax.set_xticklabels(["$0.10", "$1", "$10", "$100"])
-    ax.set_yticks(ys)
-    ax.set_yticklabels(labs, fontsize=14)
-    ax.set_ylim(len(rows) * 2.9 - 1.3, -1.35)
+    ax.set_yticks(centres)
+    ax.set_yticklabels([r["target"] for r in rows], fontsize=17, color=INK)
+    ax.set_ylim(len(rows) * 2.4 - 1.05, -1.15)
     ax.xaxis.grid(True, color=GRID, lw=1)
     ax.set_axisbelow(True)
     ax.set_xlabel("Cost at cloud list prices  (log scale)")
 
     for i, r in enumerate(rows):
-        base = i * 2.9
-        ax.text(0.0, base - 0.75, r["target"], transform=ax.get_yaxis_transform(),
-                ha="left", va="center", fontsize=16.5, color=INK, weight="bold")
-        ax.text(1.0, base - 0.75,
+        ax.text(1.0, i * 2.4 - 0.62,
                 f"docking costs {r['ratio_dock_over_pharmacophore']}x more",
                 transform=ax.get_yaxis_transform(), ha="right", va="center",
                 fontsize=14.5, color=ORANGE, weight="bold")
 
+    handles = [mpatches.Patch(facecolor=ORANGE, label="docking (GPU)"),
+               mpatches.Patch(facecolor=BLUE, hatch="////", edgecolor="white",
+                              label="pharmacophore (CPU)")]
+    ax.legend(handles=handles, loc="lower center", bbox_to_anchor=(0.5, 1.0),
+              ncol=2, frameon=False, fontsize=15, handlelength=1.5,
+              columnspacing=2.0, borderpad=0.0)
+
     fig.tight_layout()
-    fig.subplots_adjust(left=0.275)
+    fig.subplots_adjust(left=0.165)
     fig.savefig(path, dpi=200)
     plt.close(fig)
 
