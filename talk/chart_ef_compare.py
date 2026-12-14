@@ -44,7 +44,7 @@ for ax, (path, name) in zip(axes, TABLES):
     # to match so the group still reads as one block rather than three
     # bars adrift
     w = 0.38 / len(METHODS) if len(DEPTHS) == 1 else 0.19
-    step = w + (0.27 if len(DEPTHS) == 1 else 0.012)
+    step = w + (0.022 if len(DEPTHS) == 1 else 0.012)
     for i, m in enumerate(METHODS):
         off = (i - (len(METHODS) - 1) / 2) * step
         vals = [float(rows[m][k]) for k, _ in DEPTHS]
@@ -62,8 +62,11 @@ for ax, (path, name) in zip(axes, TABLES):
     if len(DEPTHS) == 1:
         ax.set_xticks([(i - (len(METHODS) - 1) / 2) * step
                        for i in range(len(METHODS))])
-        ax.set_xticklabels([PRETTY[m].replace(" match count", "\nmatch count")
-                            for m in METHODS])
+        # the bars sit adjacent, so the labels no longer fit upright
+        short = {"pharm_matchcount": "Pharmacophore"}
+        ax.set_xticklabels([short.get(m, PRETTY[m]) for m in METHODS],
+                           rotation=25, ha="right", rotation_mode="anchor",
+                           fontsize=13)
     else:
         ax.set_xticks(x)
         ax.set_xticklabels([d[1] for d in DEPTHS])
