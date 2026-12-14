@@ -80,7 +80,7 @@ def draw(series, outfile, xlabel, as_fraction, width=6.4):
 
 def draw_full(series, outfile, width=6.4, xmax=None, survival=False,
               ylabel="Enrichment multiplier", xlabel="% total matches",
-              ymax=3.2):
+              ymax=3.2, band=True, legend_loc="upper left"):
     """Enrichment with a 95% interval band.
 
     survival=True adds the log panel of how many molecules each cutoff keeps,
@@ -98,8 +98,9 @@ def draw_full(series, outfile, width=6.4, xmax=None, survival=False,
         x = 100.0 * k / n_tri
         base = exp / n                      # the target's own active rate
         lo, hi = wilson(act, n)
-        ax.fill_between(x, lo / base, hi / base, color=color, alpha=0.16,
-                        linewidth=0, zorder=2)
+        if band:
+            ax.fill_between(x, lo / base, hi / base, color=color, alpha=0.16,
+                            linewidth=0, zorder=2)
         ax.plot(x, enr, color=color, lw=2.6, label=name, zorder=3)
         pk = int(np.argmax(np.where(n >= MIN_MOLS, enr, -1)))
         ax.plot(x[pk], enr[pk], "o", ms=11, color=color,
@@ -118,7 +119,7 @@ def draw_full(series, outfile, width=6.4, xmax=None, survival=False,
         ax.set_xlabel(xlabel)
     ax.set_ylim(0, ymax)
     ax.set_xlim(0, xmax) if xmax else ax.set_xlim(left=0)
-    ax.legend(frameon=False, fontsize=14, loc="upper left",
+    ax.legend(frameon=False, fontsize=14, loc=legend_loc,
               handlelength=1.4, borderpad=0.2)
     ax.yaxis.grid(True, color=GRID, lw=1)
     ax.set_axisbelow(True)
@@ -149,3 +150,6 @@ if __name__ == "__main__":
               xlabel="Triangles matched (% of template)", ymax=4.2)
     draw_full([("ESR1_ant", esr_f, 56, BLUE), ("PKM2", pkm_f, 139, ORANGE)],
               out + "chart_kcurve_overlay_band.png", xmax=50.0)
+    draw_full([("ESR1_ant", esr_f, 56, BLUE), ("PKM2", pkm_f, 139, ORANGE)],
+              out + "chart_kcurve_overlay_lines.png", xmax=50.0, band=False,
+              ymax=2.1, legend_loc="lower left")
