@@ -26,7 +26,7 @@ plt.rcParams.update({
 })
 
 METHODS = ["pharm_matchcount", "vina", "cnn_vs"]
-PRETTY = {"pharm_matchcount": "Pharmacophore match count", "vina": "Vina",
+PRETTY = {"pharm_matchcount": "pharmit", "vina": "Vina",
           "cnnscore": "CNNscore", "cnnaffinity": "CNNaffinity",
           "cnn_vs": "CNN_VS"}
 COLOR = {"pharm_matchcount": ORANGE, "vina": BLUE, "cnn_vs": "#7d93b1"}
@@ -36,7 +36,7 @@ TABLES = [(sys.argv[1], "ESR1_ant   (EF ceiling 20.0 at the top 5%)"),
           (sys.argv[2], "PKM2   (EF ceiling 19.3 at the top 5%)")]
 OUT = sys.argv[3].rstrip("/") + "/"
 
-fig, axes = plt.subplots(1, 2, figsize=(13, 6.2))
+fig, axes = plt.subplots(1, 2, figsize=(11, 6.2))
 for ax, (path, name) in zip(axes, TABLES):
     rows = {r["method"]: r for r in csv.DictReader(open(path))}
     x = np.arange(len(DEPTHS))
@@ -63,10 +63,9 @@ for ax, (path, name) in zip(axes, TABLES):
         ax.set_xticks([(i - (len(METHODS) - 1) / 2) * step
                        for i in range(len(METHODS))])
         # the bars sit adjacent, so the labels no longer fit upright
-        short = {"pharm_matchcount": "Pharmacophore"}
-        ax.set_xticklabels([short.get(m, PRETTY[m]) for m in METHODS],
-                           rotation=25, ha="right", rotation_mode="anchor",
-                           fontsize=13)
+        # the shared legend names the methods, so the bars carry no labels
+        ax.set_xticklabels([])
+        ax.tick_params(axis="x", length=0)
     else:
         ax.set_xticks(x)
         ax.set_xticklabels([d[1] for d in DEPTHS])
@@ -74,21 +73,21 @@ for ax, (path, name) in zip(axes, TABLES):
         # fixed, so narrowing the bars narrows them on the page instead of
         # letting the axes shrink around them
         ax.set_xlim(-0.64, 0.64)
-    ax.set_xlabel("")
+    ax.set_xlabel("Method" if len(DEPTHS) == 1 else "")
     ax.set_ylabel("Enrichment factor")
     ax.yaxis.grid(True, color=GRID, lw=1)
     ax.set_axisbelow(True)
     ax.set_ylim(bottom=0)
     ax.set_title(name, fontsize=15, color=SUB, pad=12, loc="left")
 
-if len(DEPTHS) > 1:
-    handles, labels_ = axes[0].get_legend_handles_labels()
-    fig.legend(handles, labels_, frameon=False, fontsize=14, ncol=3,
-               loc="upper center", bbox_to_anchor=(0.5, 1.0),
-               columnspacing=1.6, handlelength=1.2)
-    fig.tight_layout(rect=(0, 0, 1, 0.89))
-else:
-    fig.tight_layout()
+handles, labels_ = np.atleast_1d(axes)[0].get_legend_handles_labels()
+fig.legend(handles, labels_, frameon=False, fontsize=14, ncol=3,
+           loc="upper center", bbox_to_anchor=(0.5, 1.0),
+           columnspacing=1.6, handlelength=1.2)
+fig.tight_layout(rect=(0, 0, 1, 0.89))
+# the two panels keep their own y scales, so they sit close but never share
+# an axis: both keep their tick numbers and their own "Enrichment factor"
+fig.subplots_adjust(wspace=0.22)
 fig.savefig(OUT + "chart_ef5_compare.png", dpi=200)
 plt.close(fig)
 print("wrote", OUT + "chart_ef5_compare.png")
