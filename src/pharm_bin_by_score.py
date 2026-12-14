@@ -100,7 +100,7 @@ def main():
         qs[-1] = np.inf
         binidx = np.clip(np.searchsorted(qs, s, side="right") - 1, 0, args.bins - 1)
         rowsA = []
-        out.append(f"{'decile':>7} {'n_match':>8} {'act':>5} {'hit%':>7} "
+        out.append(f"{'band':>8} {'n_match':>8} {'act':>5} {'hit%':>7} "
                    f"{'n_unmatch':>10} {'act':>5} {'hit%':>7} {'ratio':>6}")
         for b in range(args.bins - 1, -1, -1):   # best decile first
             sel = binidx == b
@@ -109,8 +109,9 @@ def main():
             hm = labels[m].mean() if m.sum() else float("nan")
             hu = labels[u].mean() if u.sum() else float("nan")
             ratio = hm / hu if (u.sum() and hu > 0) else float("nan")
-            label = f"top{(args.bins - b) * 100 // args.bins}%"
-            out.append(f"{label:>7} {int(m.sum()):>8} {int(labels[m].sum()):>5} "
+            hi_pct = (args.bins - 1 - b) * 100 // args.bins
+            label = f"{hi_pct}-{hi_pct + 100 // args.bins}%"
+            out.append(f"{label:>8} {int(m.sum()):>8} {int(labels[m].sum()):>5} "
                        f"{100*hm:>6.2f}% {int(u.sum()):>10} "
                        f"{int(labels[u].sum()):>5} {100*hu:>6.2f}% {ratio:>6.2f}")
             rowsA.append(dict(score=col, decile=label, n_matched=int(m.sum()),
@@ -150,7 +151,7 @@ def main():
         kb = [(kedges[i], (kedges[i+1]-1) if i+1 < len(kedges) else k.max())
               for i in range(len(kedges))]
         hdr = "  ".join(f"k{a}-{b}".rjust(12) for a, b in kb)
-        out.append(f"{'decile':>7} {'k=0':>12}  {hdr}")
+        out.append(f"{'band':>8} {'k=0':>12}  {hdr}")
         rowsC = []
         for b in range(args.bins - 1, -1, -1):
             sel = binidx == b
@@ -160,11 +161,12 @@ def main():
             for a, bb in kb:
                 c = sel & (k >= a) & (k <= bb)
                 cells.append((int(c.sum()), int(labels[c].sum())))
-            label = f"top{(args.bins - b) * 100 // args.bins}%"
+            hi_pct = (args.bins - 1 - b) * 100 // args.bins
+            label = f"{hi_pct}-{hi_pct + 100 // args.bins}%"
             txt = "  ".join(
                 (f"{nn:>4}/{aa:<3}{100*aa/nn:>4.1f}%" if nn else f"{'-':>12}")
                 for nn, aa in cells)
-            out.append(f"{label:>7} {txt}")
+            out.append(f"{label:>8} {txt}")
             rowsC.append(dict(score=col, decile=label,
                               **{f"k{a}_{bb}_n": c[0] for (a, bb), c in zip(
                                   [(0, 0)] + kb, cells)},
