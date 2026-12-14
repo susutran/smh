@@ -61,8 +61,9 @@ def draw(width, outfile, group_gap=0.74, bar_w=0.33, fontsize=17,
                     fmt.format(v), ha="center", fontsize=fontsize - 2,
                     color=INK)
     ax.axhline(top, color=BASE, lw=2)
-    ax.text(x[-1] + bar_w, top - 0.045 * (top - lo), topnote, ha="right",
-            va="top", fontsize=fontsize - 3, color=SUB)
+    if topnote:
+        ax.text(x[-1] + bar_w, top - 0.045 * (top - lo), topnote, ha="right",
+                va="top", fontsize=fontsize - 3, color=SUB)
     ax.set_ylim(lo, top + pad / 100.0 * (top - lo))
     ax.set_yticks(list(ticks))
     ax.set_yticklabels(list(ticklabels))
@@ -82,6 +83,51 @@ def draw(width, outfile, group_gap=0.74, bar_w=0.33, fontsize=17,
     print("wrote", outfile)
 
 
+# ---------------------------------------------------------------------------
+# AUC-PR backup slide. Same geometry as the AUC chart; the grey line can't be
+# shared here because the chance baseline is each target's own active rate,
+# so one grey dash per group marks that target's baseline instead.
+
+PR_VINA = [0.0484, 0.0388, 0.0812]
+PR_CNNVS = [0.1321, 0.0388, 0.0688]
+PR_BASE = [0.0204, 0.0293, 0.0518]
+
+
+def draw_pr(width, outfile, group_gap=0.74, bar_w=0.33, fontsize=17):
+    plt.rcParams.update({"font.size": fontsize})
+    fig, ax = plt.subplots(figsize=(width, 6.0))
+    x = np.arange(3) * group_gap
+    b1 = ax.bar(x - bar_w / 2 - 0.004, PR_VINA, bar_w, color=BLUE, label="Vina")
+    b2 = ax.bar(x + bar_w / 2 + 0.004, PR_CNNVS, bar_w, color=ORANGE,
+                label="CNN_VS")
+    top = 0.16
+    for bars in (b1, b2):
+        for r in bars:
+            ax.text(r.get_x() + r.get_width() / 2, r.get_height() + 0.0025,
+                    f"{r.get_height():.3f}", ha="center", fontsize=fontsize - 3,
+                    color=INK)
+    for xi, b in zip(x, PR_BASE):
+        ax.plot([xi - bar_w - 0.01, xi + bar_w + 0.01], [b, b], color=BASE,
+                lw=2.5, solid_capstyle="butt", zorder=5)
+    ax.set_ylim(0, top)
+    ax.set_yticks([0, 0.05, 0.10, 0.15])
+    ax.set_yticklabels(["0", "0.05", "0.10", "0.15"])
+    ax.tick_params(axis="y", pad=2)
+    ax.set_xticks(x)
+    ax.set_xticklabels(PROT)
+    ax.set_xlim(x[0] - bar_w - 0.09, x[-1] + bar_w + 0.09)
+    ax.set_ylabel("AUC-PR")
+    ax.legend(frameon=False, loc="upper center", ncol=2, fontsize=fontsize - 2,
+              bbox_to_anchor=(0.5, 1.03), columnspacing=1.0, handlelength=1.1,
+              borderpad=0.1)
+    ax.yaxis.grid(True, color=GRID, lw=1)
+    ax.set_axisbelow(True)
+    fig.tight_layout(pad=0.4)
+    fig.savefig(outfile, dpi=200)
+    plt.close(fig)
+    print("wrote", outfile)
+
+
 if __name__ == "__main__":
     out = sys.argv[1].rstrip("/") + "/"
     draw(6.4, out + "chart_ceiling_narrow.png")
@@ -91,5 +137,7 @@ if __name__ == "__main__":
          vina=AUC_VINA, cnnvs=AUC_CNNVS, lo=0.5, top=1.0,
          ticks=(0.5, 0.6, 0.7, 0.8, 0.9, 1.0),
          ticklabels=("0.5", "0.6", "0.7", "0.8", "0.9", "1.0"),
-         fmt="{:.2f}", topnote="perfect = 1.00",
-         ylabel="AUC   (0.5 = random ranking)")
+         fmt="{:.2f}", topnote="",
+         ylabel="AUC")
+    draw_pr(6.4, out + "chart_aucpr_narrow.png")
+
