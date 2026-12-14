@@ -80,7 +80,7 @@ def draw(series, outfile, xlabel, as_fraction, width=6.4):
 
 def draw_full(series, outfile, width=6.4, xmax=None, survival=False,
               ylabel="Enrichment multiplier", xlabel="% total matches",
-              ymax=3.2, band=True, legend_loc="upper left"):
+              ymax=3.2, band=True, legend_loc="upper left", peaks=True):
     """Enrichment with a 95% interval band.
 
     survival=True adds the log panel of how many molecules each cutoff keeps,
@@ -102,9 +102,10 @@ def draw_full(series, outfile, width=6.4, xmax=None, survival=False,
             ax.fill_between(x, lo / base, hi / base, color=color, alpha=0.16,
                             linewidth=0, zorder=2)
         ax.plot(x, enr, color=color, lw=2.6, label=name, zorder=3)
-        pk = int(np.argmax(np.where(n >= MIN_MOLS, enr, -1)))
-        ax.plot(x[pk], enr[pk], "o", ms=11, color=color,
-                markeredgecolor="white", markeredgewidth=2, zorder=5)
+        if peaks:
+            pk = int(np.argmax(np.where(n >= MIN_MOLS, enr, -1)))
+            ax.plot(x[pk], enr[pk], "o", ms=11, color=color,
+                    markeredgecolor="white", markeredgewidth=2, zorder=5)
         if bx is not None:
             bx.plot(x, n, color=color, lw=2.2)
     if bx is not None:
@@ -153,3 +154,6 @@ if __name__ == "__main__":
     draw_full([("ESR1_ant", esr_f, 56, BLUE), ("PKM2", pkm_f, 139, ORANGE)],
               out + "chart_kcurve_overlay_lines.png", xmax=50.0, band=False,
               ymax=2.1, legend_loc="lower left")
+    draw_full([("ESR1_ant", esr_f, 56, BLUE), ("PKM2", pkm_f, 139, ORANGE)],
+              out + "chart_kcurve_overlay_lines40.png", xmax=40.0, band=False,
+              ymax=2.1, legend_loc="lower left", peaks=False)
