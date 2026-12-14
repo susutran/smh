@@ -34,13 +34,25 @@ plt.rcParams.update({
 MIN_MOLS = 200
 
 
-def load(path):
+def load(path, truncate=True):
     rows = list(csv.DictReader(open(path)))
     k = np.array([int(r["k_at_least"]) for r in rows])
     enr = np.array([float(r["enrichment"]) for r in rows])
     n = np.array([int(r["n_molecules"]) for r in rows])
-    keep = n >= MIN_MOLS
-    return k[keep], enr[keep]
+    act = np.array([int(r["n_actives"]) for r in rows])
+    exp = np.array([float(r["exp_actives"]) for r in rows])
+    keep = n >= MIN_MOLS if truncate else np.ones(n.size, bool)
+    return k[keep], enr[keep], n[keep], act[keep], exp[keep]
+
+
+def wilson(act, n, z=1.96):
+    """Wilson score interval on the hit rate. No scipy, exact at small n."""
+    n = np.asarray(n, dtype=float)
+    p = np.asarray(act, dtype=float) / n
+    d = 1.0 + z * z / n
+    centre = (p + z * z / (2 * n)) / d
+    half = z * np.sqrt(p * (1 - p) / n + z * z / (4 * n * n)) / d
+    return centre - half, centre + half
 
 
 def draw(series, outfile, xlabel, as_fraction, width=6.4):
@@ -66,13 +78,56 @@ def draw(series, outfile, xlabel, as_fraction, width=6.4):
     print("wrote", outfile)
 
 
+def draw_full(series, outfile, width=6.4):
+    """Every cutoff, with a 95% interval band and the molecules still kept."""
+    fig, (ax, bx) = plt.subplots(
+        2, 1, figsize=(width, 7.2), sharex=True,
+        gridspec_kw=dict(height_ratios=[2.6, 1.0], hspace=0.12))
+    ax.axhline(1.0, color=BASE, lw=2, zorder=2)
+    for name, (k, enr, n, act, exp), n_tri, color in series:
+        x = 100.0 * k / n_tri
+        base = exp / n                      # the target's own active rate
+        lo, hi = wilson(act, n)
+        ax.fill_between(x, lo / base, hi / base, color=color, alpha=0.16,
+                        linewidth=0, zorder=2)
+        ax.plot(x, enr, color=color, lw=2.6, label=name, zorder=3)
+        pk = int(np.argmax(np.where(n >= MIN_MOLS, enr, -1)))
+        ax.plot(x[pk], enr[pk], "o", ms=11, color=color,
+                markeredgecolor="white", markeredgewidth=2, zorder=5)
+        bx.plot(x, n, color=color, lw=2.2)
+    bx.axhline(MIN_MOLS, color=BASE, lw=1.6, ls=(0, (4, 3)))
+    bx.set_yscale("log")
+    bx.set_ylabel("Molecules kept")
+    bx.set_xlabel("Triangles matched (% of template)")
+    bx.yaxis.grid(True, color=GRID, lw=1)
+    bx.set_axisbelow(True)
+    ax.set_ylabel("Enrichment over the base hit rate")
+    ax.set_ylim(0, 4.2)
+    ax.set_xlim(left=0)
+    ax.legend(frameon=False, fontsize=14, loc="upper left",
+              handlelength=1.4, borderpad=0.2)
+    ax.yaxis.grid(True, color=GRID, lw=1)
+    ax.set_axisbelow(True)
+    fig.tight_layout(pad=0.4)
+    fig.savefig(outfile, dpi=200)
+    plt.close(fig)
+    print("wrote", outfile)
+
+
 if __name__ == "__main__":
-    esr_k, esr_e = load(sys.argv[1])
-    pkm_k, pkm_e = load(sys.argv[2])
     out = sys.argv[3].rstrip("/") + "/"
-    series = [("ESR1_ant   56 triangles", esr_k, esr_e, 56, BLUE),
-              ("PKM2   139 triangles", pkm_k, pkm_e, 139, ORANGE)]
+    esr = load(sys.argv[1])
+    pkm = load(sys.argv[2])
+    series = [("ESR1_ant   56 triangles", esr[0], esr[1], 56, BLUE),
+              ("PKM2   139 triangles", pkm[0], pkm[1], 139, ORANGE)]
     draw(series, out + "chart_kcurve_overlay.png",
          "Triangles matched (% of template)", True)
     draw(series, out + "chart_kcurve_overlay_rawk.png",
          "Triangles matched (raw count)", False)
+
+    # untruncated, with the interval shaded and the surviving count below
+    esr_f = load(sys.argv[1], truncate=False)
+    pkm_f = load(sys.argv[2], truncate=False)
+    draw_full([("ESR1_ant   56 triangles", esr_f, 56, BLUE),
+               ("PKM2   139 triangles", pkm_f, 139, ORANGE)],
+              out + "chart_kcurve_overlay_full.png")
