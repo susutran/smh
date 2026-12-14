@@ -25,23 +25,22 @@ plt.rcParams.update({
     "axes.spines.top": False, "axes.spines.right": False,
 })
 
-METHODS = ["pharm_matchcount", "vina", "cnnscore", "cnnaffinity", "cnn_vs"]
-PRETTY = {"pharm_matchcount": "Pharmacophore\nmatch count", "vina": "Vina",
+METHODS = ["pharm_matchcount", "vina", "cnn_vs"]
+PRETTY = {"pharm_matchcount": "Pharmacophore match count", "vina": "Vina",
           "cnnscore": "CNNscore", "cnnaffinity": "CNNaffinity",
           "cnn_vs": "CNN_VS"}
-COLOR = {"pharm_matchcount": ORANGE, "vina": BLUE, "cnnscore": "#3d5a85",
-         "cnnaffinity": "#6b84ab", "cnn_vs": "#9fb0c6"}
-DEPTHS = [("ef0.5", "top 0.5%"), ("ef1", "top 1%"), ("ef5", "top 5%")]
+COLOR = {"pharm_matchcount": ORANGE, "vina": BLUE, "cnn_vs": "#7d93b1"}
+DEPTHS = [("ef5", "top 5%")]
 
-TABLES = [(sys.argv[1], "ESR1_ant   (EF ceiling 49.0 / 49.0 / 20.0)"),
-          (sys.argv[2], "PKM2   (EF ceiling 19.3)")]
+TABLES = [(sys.argv[1], "ESR1_ant   (EF ceiling 20.0 at the top 5%)"),
+          (sys.argv[2], "PKM2   (EF ceiling 19.3 at the top 5%)")]
 OUT = sys.argv[3].rstrip("/") + "/"
 
-fig, axes = plt.subplots(1, 2, figsize=(15, 6.4))
+fig, axes = plt.subplots(1, 2, figsize=(13, 6.2))
 for ax, (path, name) in zip(axes, TABLES):
     rows = {r["method"]: r for r in csv.DictReader(open(path))}
     x = np.arange(len(DEPTHS))
-    w = 0.165
+    w = 0.62 / len(METHODS) if len(DEPTHS) == 1 else 0.19
     for i, m in enumerate(METHODS):
         off = (i - (len(METHODS) - 1) / 2) * (w + 0.012)
         vals = [float(rows[m][k]) for k, _ in DEPTHS]
@@ -56,20 +55,29 @@ for ax, (path, name) in zip(axes, TABLES):
                 ax.plot([xi - w / 2, xi + w / 2], [0, 0], color=COLOR[m],
                         lw=4, solid_capstyle="butt", zorder=5)
     ax.axhline(1.0, color=BASE, lw=2, zorder=2)
-    ax.set_xticks(x)
-    ax.set_xticklabels([d[1] for d in DEPTHS])
-    ax.set_xlabel("Depth in the ranked library")
+    if len(DEPTHS) == 1:
+        ax.set_xticks([(i - (len(METHODS) - 1) / 2) * (w + 0.012)
+                       for i in range(len(METHODS))])
+        ax.set_xticklabels([PRETTY[m].replace(" match count", "\nmatch count")
+                            for m in METHODS])
+    else:
+        ax.set_xticks(x)
+        ax.set_xticklabels([d[1] for d in DEPTHS])
+    ax.set_xlabel("")
     ax.set_ylabel("Enrichment factor")
     ax.yaxis.grid(True, color=GRID, lw=1)
     ax.set_axisbelow(True)
     ax.set_ylim(bottom=0)
     ax.set_title(name, fontsize=15, color=SUB, pad=12, loc="left")
 
-handles, labels_ = axes[0].get_legend_handles_labels()
-fig.legend(handles, labels_, frameon=False, fontsize=14, ncol=5,
-           loc="upper center", bbox_to_anchor=(0.5, 1.0),
-           columnspacing=1.6, handlelength=1.2)
-fig.tight_layout(rect=(0, 0, 1, 0.89))
-fig.savefig(OUT + "chart_ef_compare.png", dpi=200)
+if len(DEPTHS) > 1:
+    handles, labels_ = axes[0].get_legend_handles_labels()
+    fig.legend(handles, labels_, frameon=False, fontsize=14, ncol=3,
+               loc="upper center", bbox_to_anchor=(0.5, 1.0),
+               columnspacing=1.6, handlelength=1.2)
+    fig.tight_layout(rect=(0, 0, 1, 0.89))
+else:
+    fig.tight_layout()
+fig.savefig(OUT + "chart_ef5_compare.png", dpi=200)
 plt.close(fig)
-print("wrote", OUT + "chart_ef_compare.png")
+print("wrote", OUT + "chart_ef5_compare.png")
