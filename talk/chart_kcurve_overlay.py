@@ -78,11 +78,21 @@ def draw(series, outfile, xlabel, as_fraction, width=6.4):
     print("wrote", outfile)
 
 
-def draw_full(series, outfile, width=6.4):
-    """Every cutoff, with a 95% interval band and the molecules still kept."""
-    fig, (ax, bx) = plt.subplots(
-        2, 1, figsize=(width, 7.2), sharex=True,
-        gridspec_kw=dict(height_ratios=[2.6, 1.0], hspace=0.12))
+def draw_full(series, outfile, width=6.4, xmax=None, survival=False,
+              ylabel="Enrichment multiplier", xlabel="% total matches",
+              ymax=3.2):
+    """Enrichment with a 95% interval band.
+
+    survival=True adds the log panel of how many molecules each cutoff keeps,
+    which is what shows where the band stops being worth reading.
+    """
+    if survival:
+        fig, (ax, bx) = plt.subplots(
+            2, 1, figsize=(width, 7.2), sharex=True,
+            gridspec_kw=dict(height_ratios=[2.6, 1.0], hspace=0.12))
+    else:
+        fig, ax = plt.subplots(figsize=(width, 6.0))
+        bx = None
     ax.axhline(1.0, color=BASE, lw=2, zorder=2)
     for name, (k, enr, n, act, exp), n_tri, color in series:
         x = 100.0 * k / n_tri
@@ -94,16 +104,20 @@ def draw_full(series, outfile, width=6.4):
         pk = int(np.argmax(np.where(n >= MIN_MOLS, enr, -1)))
         ax.plot(x[pk], enr[pk], "o", ms=11, color=color,
                 markeredgecolor="white", markeredgewidth=2, zorder=5)
-        bx.plot(x, n, color=color, lw=2.2)
-    bx.axhline(MIN_MOLS, color=BASE, lw=1.6, ls=(0, (4, 3)))
-    bx.set_yscale("log")
-    bx.set_ylabel("Molecules kept")
-    bx.set_xlabel("Triangles matched (% of template)")
-    bx.yaxis.grid(True, color=GRID, lw=1)
-    bx.set_axisbelow(True)
-    ax.set_ylabel("Enrichment over the base hit rate")
-    ax.set_ylim(0, 4.2)
-    ax.set_xlim(left=0)
+        if bx is not None:
+            bx.plot(x, n, color=color, lw=2.2)
+    if bx is not None:
+        bx.axhline(MIN_MOLS, color=BASE, lw=1.6, ls=(0, (4, 3)))
+        bx.set_yscale("log")
+        bx.set_ylabel("Molecules kept")
+        bx.set_xlabel(xlabel)
+        bx.yaxis.grid(True, color=GRID, lw=1)
+        bx.set_axisbelow(True)
+    ax.set_ylabel(ylabel)
+    if bx is None:
+        ax.set_xlabel(xlabel)
+    ax.set_ylim(0, ymax)
+    ax.set_xlim(0, xmax) if xmax else ax.set_xlim(left=0)
     ax.legend(frameon=False, fontsize=14, loc="upper left",
               handlelength=1.4, borderpad=0.2)
     ax.yaxis.grid(True, color=GRID, lw=1)
@@ -130,4 +144,8 @@ if __name__ == "__main__":
     pkm_f = load(sys.argv[2], truncate=False)
     draw_full([("ESR1_ant   56 triangles", esr_f, 56, BLUE),
                ("PKM2   139 triangles", pkm_f, 139, ORANGE)],
-              out + "chart_kcurve_overlay_full.png")
+              out + "chart_kcurve_overlay_full.png", survival=True,
+              ylabel="Enrichment over the base hit rate",
+              xlabel="Triangles matched (% of template)", ymax=4.2)
+    draw_full([("ESR1_ant", esr_f, 56, BLUE), ("PKM2", pkm_f, 139, ORANGE)],
+              out + "chart_kcurve_overlay_band.png", xmax=50.0)
