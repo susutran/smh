@@ -40,9 +40,13 @@ fig, axes = plt.subplots(1, 2, figsize=(13, 6.2))
 for ax, (path, name) in zip(axes, TABLES):
     rows = {r["method"]: r for r in csv.DictReader(open(path))}
     x = np.arange(len(DEPTHS))
-    w = 0.62 / len(METHODS) if len(DEPTHS) == 1 else 0.19
+    # narrower bars on the single-depth version, with the spacing pulled in
+    # to match so the group still reads as one block rather than three
+    # bars adrift
+    w = 0.38 / len(METHODS) if len(DEPTHS) == 1 else 0.19
+    step = w + (0.27 if len(DEPTHS) == 1 else 0.012)
     for i, m in enumerate(METHODS):
-        off = (i - (len(METHODS) - 1) / 2) * (w + 0.012)
+        off = (i - (len(METHODS) - 1) / 2) * step
         vals = [float(rows[m][k]) for k, _ in DEPTHS]
         lo = [max(0.0, v - float(rows[m][k + "_lo"])) for v, (k, _) in zip(vals, DEPTHS)]
         hi = [max(0.0, float(rows[m][k + "_hi"]) - v) for v, (k, _) in zip(vals, DEPTHS)]
@@ -56,13 +60,17 @@ for ax, (path, name) in zip(axes, TABLES):
                         lw=4, solid_capstyle="butt", zorder=5)
     ax.axhline(1.0, color=BASE, lw=2, zorder=2)
     if len(DEPTHS) == 1:
-        ax.set_xticks([(i - (len(METHODS) - 1) / 2) * (w + 0.012)
+        ax.set_xticks([(i - (len(METHODS) - 1) / 2) * step
                        for i in range(len(METHODS))])
         ax.set_xticklabels([PRETTY[m].replace(" match count", "\nmatch count")
                             for m in METHODS])
     else:
         ax.set_xticks(x)
         ax.set_xticklabels([d[1] for d in DEPTHS])
+    if len(DEPTHS) == 1:
+        # fixed, so narrowing the bars narrows them on the page instead of
+        # letting the axes shrink around them
+        ax.set_xlim(-0.64, 0.64)
     ax.set_xlabel("")
     ax.set_ylabel("Enrichment factor")
     ax.yaxis.grid(True, color=GRID, lw=1)
