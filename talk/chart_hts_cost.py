@@ -144,17 +144,17 @@ def draw_table(rs, path):
     hdr = ["Cost per compound screened", "ESR1_ant", "PKM2"]
     body = [("Pharmacophore (CPU)", "${pharmacophore_usd_per_compound:.6f}"),
             ("Docking (GPU)", "${docking_usd_per_compound:.4f}"),
-            ("Experimental HTS, 1 concentration", "$0.10 - $1.00"),
-            ("Experimental qHTS, 7 concentrations", "$0.70 - $7.00"),
-            ("HTS / docking", "{hts_over_docking_low:,}x - {hts_over_docking_high:,}x"),
-            ("HTS / pharmacophore",
+            ("Experimental HTS, 1 concentration", r"\$0.10 to \$1.00"),
+            ("Experimental qHTS, 7 points", r"\$0.70 to \$7.00"),
+            ("HTS (n=1) / docking", "{hts_over_docking_low:,}x - {hts_over_docking_high:,}x"),
+            ("HTS (n=1) / pharmacophore",
              "{hts_over_pharmacophore_low:,}x - {hts_over_pharmacophore_high:,}x")]
     cells = [[lab] + [f.format(**r) for r in rs] for lab, f in body]
 
     fig, ax = plt.subplots(figsize=(9.6, 2.9))
     ax.axis("off")
     tb = ax.table(cellText=cells, colLabels=hdr, cellLoc="right", loc="upper center",
-                  colWidths=[0.50, 0.25, 0.25])
+                  colWidths=[0.44, 0.28, 0.28])
     tb.auto_set_font_size(False)
     tb.set_fontsize(13.5)
     tb.scale(1, 1.6)
