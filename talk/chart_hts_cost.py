@@ -144,7 +144,7 @@ def draw_table(rs, path):
     hdr = ["Cost per compound screened", "ESR1_ant", "PKM2"]
     body = [("Pharmacophore (CPU)", "${pharmacophore_usd_per_compound:.6f}"),
             ("Docking (GPU)", "${docking_usd_per_compound:.4f}"),
-            ("Experimental HTS, 1 concentration", r"\$0.10 to \$1.00"),
+            ("Experimental HTS, 1 point", r"\$0.10 to \$1.00"),
             ("Experimental qHTS, 7 points", r"\$0.70 to \$7.00"),
             ("HTS (n=1) / docking", "{hts_over_docking_low:,}x - {hts_over_docking_high:,}x"),
             ("HTS (n=1) / pharmacophore",
