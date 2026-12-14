@@ -34,30 +34,43 @@ PROT = ["ESR1_ant", "MAPK1", "PKM2"]
 VINA = [15, 6, 10]
 CNNVS = [27, 9, 9]
 
+# AUC, same targets and methods. 0.5 is random, 1.0 is a perfect ranking, so
+# the axis runs 0.5 to 1.0 and the grey line marks perfect -- the same role
+# the ceiling line plays on the EF chart.
+AUC_VINA = [0.679, 0.606, 0.636]
+AUC_CNNVS = [0.695, 0.570, 0.585]
 
-def draw(width, outfile, group_gap=0.74, bar_w=0.33, fontsize=17):
+
+def draw(width, outfile, group_gap=0.74, bar_w=0.33, fontsize=17,
+         vina=VINA, cnnvs=CNNVS, lo=0.0, top=100.0, pad=12.0,
+         ticks=(0, 25, 50, 75, 100),
+         ticklabels=("0", "25", "50", "75", "100%"),
+         fmt="{:.0f}%", topnote="ceiling = 100%",
+         ylabel="% of the best possible top-5% enrichment"):
     plt.rcParams.update({"font.size": fontsize})
     fig, ax = plt.subplots(figsize=(width, 6.0))
     x = np.arange(3) * group_gap
-    b1 = ax.bar(x - bar_w / 2 - 0.004, VINA, bar_w, color=BLUE, label="Vina")
-    b2 = ax.bar(x + bar_w / 2 + 0.004, CNNVS, bar_w, color=ORANGE,
-                label="CNN_VS")
+    b1 = ax.bar(x - bar_w / 2 - 0.004, [v - lo for v in vina], bar_w,
+                bottom=lo, color=BLUE, label="Vina")
+    b2 = ax.bar(x + bar_w / 2 + 0.004, [v - lo for v in cnnvs], bar_w,
+                bottom=lo, color=ORANGE, label="CNN_VS")
     for bars in (b1, b2):
         for r in bars:
-            ax.text(r.get_x() + r.get_width() / 2, r.get_height() + 1.5,
-                    f"{r.get_height():.0f}%", ha="center", fontsize=fontsize - 2,
+            v = r.get_height() + lo
+            ax.text(r.get_x() + r.get_width() / 2, v + 0.015 * (top - lo),
+                    fmt.format(v), ha="center", fontsize=fontsize - 2,
                     color=INK)
-    ax.axhline(100, color=BASE, lw=2)
-    ax.text(x[-1] + bar_w, 95.5, "ceiling = 100%", ha="right", va="top",
-            fontsize=fontsize - 3, color=SUB)
-    ax.set_ylim(0, 124)
-    ax.set_yticks([0, 25, 50, 75, 100])
-    ax.set_yticklabels(["0", "25", "50", "75", "100%"])
+    ax.axhline(top, color=BASE, lw=2)
+    ax.text(x[-1] + bar_w, top - 0.045 * (top - lo), topnote, ha="right",
+            va="top", fontsize=fontsize - 3, color=SUB)
+    ax.set_ylim(lo, top + pad / 100.0 * (top - lo))
+    ax.set_yticks(list(ticks))
+    ax.set_yticklabels(list(ticklabels))
     ax.tick_params(axis="y", pad=2)
     ax.set_xticks(x)
     ax.set_xticklabels(PROT)
     ax.set_xlim(x[0] - bar_w - 0.09, x[-1] + bar_w + 0.09)
-    ax.set_ylabel("% of the best possible top-5% enrichment")
+    ax.set_ylabel(ylabel)
     ax.legend(frameon=False, loc="upper center", ncol=2, fontsize=fontsize - 2,
               bbox_to_anchor=(0.5, 1.03),
               columnspacing=1.0, handlelength=1.1, borderpad=0.1)
@@ -74,3 +87,9 @@ if __name__ == "__main__":
     draw(6.4, out + "chart_ceiling_narrow.png")
     draw(4.8, out + "chart_ceiling_narrowest.png", group_gap=0.70, bar_w=0.32,
          fontsize=15)
+    draw(6.4, out + "chart_auc_narrow.png",
+         vina=AUC_VINA, cnnvs=AUC_CNNVS, lo=0.5, top=1.0,
+         ticks=(0.5, 0.6, 0.7, 0.8, 0.9, 1.0),
+         ticklabels=("0.5", "0.6", "0.7", "0.8", "0.9", "1.0"),
+         fmt="{:.2f}", topnote="perfect = 1.00",
+         ylabel="AUC   (0.5 = random ranking)")
